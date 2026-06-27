@@ -1,0 +1,2916 @@
+local repo = 'https://raw.githubusercontent.com/deividcomsono/Obsidian/main/'
+local Library = loadstring(game:HttpGet(repo .. 'Library.lua'))()
+local ThemeManager = loadstring(game:HttpGet(repo .. 'addons/ThemeManager.lua'))()
+local SaveManager = loadstring(game:HttpGet(repo .. 'addons/SaveManager.lua'))()
+local Options = Library.Options
+local Toggles = Library.Toggles
+Library.ShowToggleFrameInKeybinds = true
+Library.ShowCustomCursor = true
+Library.NotifySide = "Right"
+
+local Window = Library:CreateWindow({
+    Title = 'CHAIN | NOLSAKEN',
+    Footer = "luau - NOLSAKEN Team",
+    Center = true,
+    AutoShow = true,
+    Resizable = true,
+    ShowCustomCursor = true,
+    NotifySide = "Right",
+    TabPadding = 8,
+    MenuFadeTime = 0
+})
+
+local Tabs = {}
+Tabs.Main     = Window:AddTab('主要')
+Tabs.Esp      = Window:AddTab('绘制')
+Tabs.Aimbot   = Window:AddTab('玩家')
+Tabs.tzq      = Window:AddTab('武器')
+Tabs.Features = Window:AddTab('功能')
+Tabs.World    = Window:AddTab('世界')
+Tabs["UI Settings"] = Window:AddTab('UI 调试')
+
+
+local MenuGroup = Tabs["UI Settings"]:AddLeftGroupbox("Debug")
+
+-- 1. 显示/隐藏快捷键菜单
+MenuGroup:AddToggle("KeybindMenuOpen", {
+    Default = Library.KeybindFrame.Visible,  -- 默认显示快捷键菜单
+    Text = "shortcut menu",
+    Callback = function(value)
+        Library.KeybindFrame.Visible = value  -- 控制快捷键菜单的显示/隐藏
+    end,
+})
+
+-- 2. 自定义鼠标光标
+MenuGroup:AddToggle("ShowCustomCursor", {
+    Text = "custom cursors",
+    Default = true,  -- 默认启用
+    Callback = function(Value)
+        Library.ShowCustomCursor = Value  -- 启用/禁用自定义光标
+    end,
+})
+
+-- 3. 设置通知位置（左/右）
+MenuGroup:AddDropdown("NotificationSide", {
+    Values = { "Left", "Right" },
+    Default = "Right",  -- 默认右侧显示通知
+    Text = "informer location",
+    Callback = function(Value)
+        Library:SetNotifySide(Value)  -- 设置通知位置
+    end,
+})
+
+-- 4. 调整UI缩放比例（DPI）
+MenuGroup:AddDropdown("DPIDropdown", {
+    Values = { "25%", "50%", "75%", "100%", "125%", "150%", "175%", "200%" },
+    Default = "100%",  -- 默认100%大小
+    Text = "UI Size",
+    Callback = function(Value)
+        Value = Value:gsub("%%", "")  -- 移除百分号
+        local DPI = tonumber(Value)   -- 转换为数字
+        Library:SetDPIScale(DPI)      -- 调整UI缩放
+    end,
+})
+
+MenuGroup:AddDivider()  
+MenuGroup:AddLabel("Menu bind")  
+    :AddKeyPicker("MenuKeybind", { 
+        Default = "RightShift",  
+        NoUI = true,            
+        Text = "Menu keybind"    
+    })
+
+MenuGroup:AddButton("Destroy UI", function()
+    Library:Unload()  
+end)
+
+ThemeManager:SetLibrary(Library)  
+SaveManager:SetLibrary(Library)   
+SaveManager:IgnoreThemeSettings() 
+
+SaveManager:SetIgnoreIndexes({ "MenuKeybind" })  
+ThemeManager:SetFolder("MyScriptHub")            
+SaveManager:SetFolder("MyScriptHub/specific-game")  
+SaveManager:SetSubFolder("specific-place")       
+SaveManager:BuildConfigSection(Tabs["UI Settings"])  
+
+ThemeManager:ApplyToTab(Tabs["UI Settings"])
+
+SaveManager:LoadAutoloadConfig()
+
+-- ===================== 存储所有 Toggle/KeyPicker 的全局表 =====================
+MyFlags = {}
+
+-- ===================== 以下是你原有的代码（已完整保留） =====================
+local lp = game:GetService("Players").LocalPlayer
+local W = game:GetService("Workspace")
+local P = game:GetService("Players")
+local RS = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local L = game:GetService("Lighting")
+local CG = game:GetService("CoreGui")
+local Cam = W.CurrentCamera
+
+local valuesFolder = W:WaitForChild("GameStuff"):WaitForChild("Values")
+local aiFolder = W:WaitForChild("Misc"):WaitForChild("AI")
+local GameSections = W:WaitForChild("GameStuff"):WaitForChild("GameSections")
+local ScrapFolder = W.Misc.Zones.LootingItems:WaitForChild("Scrap")
+
+local notifySound = Instance.new("Sound")
+notifySound.SoundId = "rbxassetid://6895079853"
+notifySound.Volume = 3
+notifySound.PlayOnRemove = false
+notifySound.Parent = CG
+
+local errorSound = Instance.new("Sound")
+errorSound.SoundId = "rbxassetid://7116952708"
+errorSound.Volume = 3
+errorSound.PlayOnRemove = false
+errorSound.Parent = CG
+
+local function Notify(icon, msg, dur, color)
+    if Logger then
+        Logger.new(icon, msg, dur or 2, color)
+    else
+        print(msg)
+    end
+    pcall(function() notifySound:Play() end)
+end
+
+-- ===================== ESP 核心类（完整） =====================
+local ESPFolder = Instance.new("Folder")
+ESPFolder.Name = "SansHubESP"
+ESPFolder.Parent = CG
+
+local ESPList = {}
+
+local ESP = {}
+
+function ESP:Add(config)
+    local entity = config.Entity
+    if not entity then return nil end
+    local part = config.Part
+    if not part then
+        if entity:IsA("Player") then
+            local char = entity.Character
+            part = char and char:FindFirstChild("HumanoidRootPart")
+        elseif entity:IsA("Model") then
+            part = entity:FindFirstChild("HumanoidRootPart") or entity.PrimaryPart
+            if not part then part = entity:FindFirstChildWhichIsA("BasePart", true) end
+        elseif entity:IsA("BasePart") then
+            part = entity
+        end
+    end
+    if not part then return nil end
+    local cfg = {
+        Name = config.Name or entity.Name,
+        Color = config.Color or Color3.fromRGB(255, 255, 255),
+        Highlight = config.Highlight ~= false,
+        Box = config.Box == true,
+        Line = config.Line == true,
+        Text = config.Text ~= false,
+        Distance = config.Distance ~= false,
+        Info = config.Info or nil,
+        TextSize = config.TextSize or 14,
+        AlwaysOnTop = config.AlwaysOnTop ~= false,
+        StudsOffset = config.StudsOffset or Vector3.new(0, 3, 0),
+        BillboardSize = config.BillboardSize or UDim2.new(0, 200, 0, 40),
+    }
+    local d = {
+        Entity = entity, Part = part, Config = cfg, Enabled = true,
+        HL = nil, Gui = nil, NL = nil, DL = nil, IL = nil, Box = nil, Line = nil,
+    }
+    d.Box = Drawing.new("Square")
+    d.Box.Thickness = 1
+    d.Box.Filled = false
+    d.Box.Visible = false
+    d.Line = Drawing.new("Line")
+    d.Line.Thickness = 1
+    d.Line.Visible = false
+    if cfg.Highlight then
+        local hlTarget = entity
+        if entity:IsA("Player") and entity.Character then hlTarget = entity.Character end
+        pcall(function() local old = hlTarget:FindFirstChildOfClass("Highlight") if old then old:Destroy() end end)
+        local hl = Instance.new("Highlight")
+        hl.FillColor = cfg.Color
+        hl.OutlineColor = cfg.Color
+        hl.FillTransparency = 0.6
+        hl.OutlineTransparency = 0.1
+        if cfg.AlwaysOnTop then hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop end
+        hl.Parent = hlTarget
+        d.HL = hl
+    end
+    local ap = part
+    if entity:IsA("Player") and entity.Character then
+        local hd = entity.Character:FindFirstChild("Head")
+        if hd then ap = hd end
+    end
+    local gui = Instance.new("BillboardGui")
+    gui.Size = cfg.BillboardSize
+    gui.StudsOffset = cfg.StudsOffset
+    gui.AlwaysOnTop = true
+    gui.Adornee = ap
+    gui.Parent = ESPFolder
+    local nl = Instance.new("TextLabel")
+    nl.Size = UDim2.new(1, 0, 0, cfg.TextSize + 4)
+    nl.BackgroundTransparency = 1
+    nl.Text = cfg.Name
+    nl.TextColor3 = cfg.Color
+    nl.TextStrokeTransparency = 0
+    nl.TextSize = cfg.TextSize
+    nl.Font = Enum.Font.SourceSansBold
+    nl.Parent = gui
+    local dl = Instance.new("TextLabel")
+    dl.Size = UDim2.new(1, 0, 0, cfg.TextSize)
+    dl.Position = UDim2.new(0, 0, 0, cfg.TextSize + 2)
+    dl.BackgroundTransparency = 1
+    dl.Text = "0m"
+    dl.TextColor3 = cfg.Color
+    dl.TextStrokeTransparency = 0
+    dl.TextSize = cfg.TextSize - 2
+    dl.Font = Enum.Font.SourceSans
+    dl.Parent = gui
+    local il = Instance.new("TextLabel")
+    il.Size = UDim2.new(1, 0, 0, cfg.TextSize)
+    il.Position = UDim2.new(0, 0, 0, cfg.TextSize * 2 + 2)
+    il.BackgroundTransparency = 1
+    il.Text = ""
+    il.TextColor3 = Color3.new(1, 1, 1)
+    il.TextStrokeTransparency = 0
+    il.TextSize = cfg.TextSize - 2
+    il.Font = Enum.Font.SourceSans
+    il.Visible = false
+    il.Parent = gui
+    d.Gui = gui; d.NL = nl; d.DL = dl; d.IL = il
+    local obj = {}
+    function obj:SetText(t) cfg.Name = t if d.NL then d.NL.Text = t end end
+    function obj:SetColor(c)
+        cfg.Color = c
+        if d.HL then d.HL.FillColor = c; d.HL.OutlineColor = c end
+        if d.NL then d.NL.TextColor3 = c end
+        if d.DL then d.DL.TextColor3 = c end
+        if d.Box then d.Box.Color = c end
+        if d.Line then d.Line.Color = c end
+    end
+    function obj:SetEnabled(v)
+        d.Enabled = v
+        if not v then
+            if d.HL then d.HL.Enabled = false end
+            if d.Gui then d.Gui.Enabled = false end
+            if d.Box then d.Box.Visible = false end
+            if d.Line then d.Line.Visible = false end
+        end
+    end
+    function obj:SetInfo(t)
+        cfg.Info = t
+        if d.IL then
+            if t and t ~= "" then d.IL.Text = t; d.IL.Visible = true
+            else d.IL.Visible = false end
+        end
+    end
+    function obj:SetPart(p) d.Part = p end
+    function obj:SetConfig(key, val) cfg[key] = val end
+    function obj:Remove()
+        if d.HL then pcall(function() d.HL:Destroy() end) end
+        if d.Gui then pcall(function() d.Gui:Destroy() end) end
+        if d.Box then pcall(function() d.Box:Remove() end) end
+        if d.Line then pcall(function() d.Line:Remove() end) end
+        ESPList[d] = nil
+    end
+    ESPList[d] = true
+    return obj
+end
+
+function ESP:RemoveAll()
+    for d in pairs(ESPList) do
+        if d.HL then pcall(function() d.HL:Destroy() end) end
+        if d.Gui then pcall(function() d.Gui:Destroy() end) end
+        if d.Box then pcall(function() d.Box:Remove() end) end
+        if d.Line then pcall(function() d.Line:Remove() end) end
+        ESPList[d] = nil
+    end
+end
+
+function ESP:SetColor(c)
+    for d in pairs(ESPList) do
+        if d.Config then d.Config.Color = c end
+        if d.HL then d.HL.FillColor = c; d.HL.OutlineColor = c end
+        if d.NL then d.NL.TextColor3 = c end
+        if d.DL then d.DL.TextColor3 = c end
+        if d.Box then d.Box.Color = c end
+        if d.Line then d.Line.Color = c end
+    end
+end
+
+function ESP:GetObjects() return ESPList end
+
+-- ===================== 渲染循环 =====================
+RS.RenderStepped:Connect(function()
+    Cam = W.CurrentCamera
+    local lc = lp.Character
+    local lhrp = lc and lc:FindFirstChild("HumanoidRootPart")
+    for d in pairs(ESPList) do
+        local e = d.Entity
+        local p = d.Part
+        local c = d.Config
+        if not e or not e.Parent then
+            if d.HL then pcall(function() d.HL:Destroy() end) end
+            if d.Gui then pcall(function() d.Gui:Destroy() end) end
+            if d.Box then pcall(function() d.Box:Remove() end) end
+            if d.Line then pcall(function() d.Line:Remove() end) end
+            ESPList[d] = nil
+        elseif not p or not p.Parent then
+            if d.Gui then d.Gui.Enabled = false end
+            if d.HL then d.HL.Enabled = false end
+            if d.Box then d.Box.Visible = false end
+            if d.Line then d.Line.Visible = false end
+        else
+            local alive = true
+            if e:IsA("Player") then
+                local hum = e.Character and e.Character:FindFirstChild("Humanoid")
+                alive = hum and hum.Health > 0
+            elseif e:IsA("Model") then
+                local hum = e:FindFirstChild("Humanoid")
+                if hum then alive = hum.Health > 0 end
+            end
+            if not d.Enabled or not alive then
+                if d.HL then d.HL.Enabled = false end
+                if d.Gui then d.Gui.Enabled = false end
+                if d.Box then d.Box.Visible = false end
+                if d.Line then d.Line.Visible = false end
+            else
+                if c.Highlight then
+                    local hlTarget = e
+                    if e:IsA("Player") and e.Character then hlTarget = e.Character end
+                    if not d.HL then
+                        pcall(function() local old = hlTarget:FindFirstChildOfClass("Highlight") if old then old:Destroy() end end)
+                        local hl = Instance.new("Highlight")
+                        hl.FillColor = c.Color
+                        hl.OutlineColor = c.Color
+                        hl.FillTransparency = 0.6
+                        hl.OutlineTransparency = 0.1
+                        if c.AlwaysOnTop then hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop end
+                        hl.Parent = hlTarget
+                        d.HL = hl
+                    end
+                    d.HL.Enabled = true
+                    d.HL.FillColor = c.Color
+                    d.HL.OutlineColor = c.Color
+                else
+                    if d.HL then d.HL.Enabled = false end
+                end
+                local dist = lhrp and math.floor((lhrp.Position - p.Position).Magnitude) or 0
+                local sp, onScr = Cam:WorldToViewportPoint(p.Position)
+                local sPos = Vector2.new(sp.X, sp.Y)
+                if d.Gui then
+                    d.Gui.Enabled = onScr and (c.Text or c.Distance)
+                    d.NL.Visible = c.Text
+                    d.NL.Text = c.Name
+                    d.NL.TextColor3 = c.Color
+                    d.NL.TextSize = c.TextSize
+                    d.DL.Visible = c.Distance
+                    d.DL.Text = tostring(dist) .. "m"
+                    d.DL.TextColor3 = c.Color
+                    d.DL.TextSize = c.TextSize - 2
+                    d.DL.Position = UDim2.new(0, 0, 0, c.TextSize + 2)
+                    if c.Info and c.Info ~= "" then
+                        d.IL.Text = c.Info
+                        d.IL.TextColor3 = c.Color
+                        d.IL.TextSize = c.TextSize - 2
+                        d.IL.Position = UDim2.new(0, 0, 0, c.TextSize * 2 + 2)
+                        d.IL.Visible = true
+                    else
+                        d.IL.Visible = false
+                    end
+                end
+                if c.Box and d.Box then
+                    local cf, sz
+                    local char = e:IsA("Player") and e.Character or e
+                    if char and char:IsA("Model") then
+                        local okBB, rcf, rsz = pcall(char.GetBoundingBox, char)
+                        if okBB and rcf then cf, sz = rcf, rsz end
+                    end
+                    if not cf then cf = p.CFrame; sz = p.Size end
+                    local cn = {
+                        cf * CFrame.new(-sz.X/2, -sz.Y/2, -sz.Z/2),
+                        cf * CFrame.new(sz.X/2, -sz.Y/2, -sz.Z/2),
+                        cf * CFrame.new(sz.X/2, sz.Y/2, -sz.Z/2),
+                        cf * CFrame.new(-sz.X/2, sz.Y/2, -sz.Z/2),
+                        cf * CFrame.new(-sz.X/2, -sz.Y/2, sz.Z/2),
+                        cf * CFrame.new(sz.X/2, -sz.Y/2, sz.Z/2),
+                        cf * CFrame.new(sz.X/2, sz.Y/2, sz.Z/2),
+                        cf * CFrame.new(-sz.X/2, sz.Y/2, sz.Z/2),
+                    }
+                    local x1, y1 = math.huge, math.huge
+                    local x2, y2 = -math.huge, -math.huge
+                    local boxVis = false
+                    for _, cn2 in ipairs(cn) do
+                        local s, o = Cam:WorldToViewportPoint(cn2.Position)
+                        if o then boxVis = true; x1 = math.min(x1, s.X); y1 = math.min(y1, s.Y); x2 = math.max(x2, s.X); y2 = math.max(y2, s.Y) end
+                    end
+                    if boxVis then
+                        d.Box.Position = Vector2.new(x1, y1)
+                        d.Box.Size = Vector2.new(x2 - x1, y2 - y1)
+                        d.Box.Color = c.Color
+                        d.Box.Visible = true
+                    else d.Box.Visible = false end
+                elseif d.Box then d.Box.Visible = false end
+                if c.Line and d.Line then
+                    local fromPos
+                    local localChar = lp.Character
+                    local localHRP = localChar and localChar:FindFirstChild("HumanoidRootPart")
+                    if localHRP then
+                        local lsp = Cam:WorldToViewportPoint(localHRP.Position)
+                        if lsp.Z > 0 then
+                            fromPos = Vector2.new(lsp.X, lsp.Y)
+                        end
+                    end
+                    if not fromPos then
+                        local vp = Cam.ViewportSize
+                        fromPos = Vector2.new(vp.X / 2, vp.Y)
+                    end
+                    d.Line.From = fromPos
+                    d.Line.To = sPos
+                    d.Line.Color = c.Color
+                    d.Line.Visible = true
+                elseif d.Line then d.Line.Visible = false end
+            end
+        end
+    end
+end)
+
+-- ===================== 所有功能设置表 =====================
+local PlayerESPObjs = {}
+local PlayerESPSettings = {
+    Enabled = false,
+    Highlight = true,
+    Box = true,
+    Text = true,
+    Distance = true,
+    Line = false,
+    TextSize = 14,
+    Color = Color3.fromRGB(0, 120, 255)
+}
+
+local ChainESPObjs = {}
+local ChainESPSettings = {
+    Enabled = false,
+    Highlight = true,
+    Box = true,
+    Text = true,
+    Distance = true,
+    Info = true,
+    Line = true,
+    TextSize = 14,
+    Color = Color3.fromRGB(255, 21, 21)
+}
+
+local ScrapESPSettings = {
+    Enabled = false,
+    Highlight = true,
+    Box = true,
+    Text = true,
+    Distance = true,
+    Line = false,
+    TextSize = 14,
+    Color = Color3.fromRGB(255, 200, 0)
+}
+local ScrapESPObjs = {}
+
+local AreaESPObjs = {}
+local AreaESPSettings = {
+    PowerStation = false,
+    WareHouse = false,
+    Workshop = false,
+    Highlight = true,
+    Box = true,
+    Text = true,
+    Distance = true,
+    Line = false,
+    TextSize = 14,
+    Color = Color3.fromRGB(255, 255, 0)
+}
+
+local AirDropESPEnabled = false
+local AirDropESPObj = nil
+local AirDropConn = nil
+local AirDropESPSettings = {
+    Highlight = true,
+    Box = true,
+    Line = true,
+    Text = true,
+    Distance = true,
+    TextSize = 14,
+    Color = Color3.fromRGB(170, 0, 255),
+}
+
+local AutoCollectSettings = { Enabled = false, Range = 50, Teleport = false }
+local faceChainActive = false
+
+local cAlert = {
+    Active = false,
+    Notify = true,
+    Dodge = false,
+    ShowRing = true,
+    RingRotating = true,
+    RingColor = Color3.fromRGB(255, 50, 50)
+}
+local chainAlertAnims = {
+    ["rbxassetid://11545349261"] = "连击1",
+    ["rbxassetid://14123467583"] = "连击2",
+    ["rbxassetid://14101304975"] = "连击3",
+    ["rbxassetid://14101956641"] = "背后攻击",
+    ["rbxassetid://15943264089"] = "蓄力斩击",
+    ["rbxassetid://14401168075"] = "蓄力冲锋",
+    ["rbxassetid://14875631059"] = "范围攻击",
+    ["rbxassetid://11987922371"] = "闪避",
+    ["rbxassetid://14255769487"] = "破门",
+    ["rbxassetid://15408077041"] = "倒地处决1",
+    ["rbxassetid://15409393739"] = "倒地处决2",
+    ["rbxassetid://11442109170"] = "警觉",
+    ["rbxassetid://123029648649398"] = "空洞警觉",
+    ["rbxassetid://78440647847406"] = "蓄力",
+    ["rbxassetid://88813113168837"] = "蓄力跳斩",
+    ["rbxassetid://135099305543293"] = "暴怒",
+    ["rbxassetid://140464711815827"] = "暴怒反击",
+    ["rbxassetid://16214202640"] = "突刺",
+}
+local chainStateAnims = {
+    ["rbxassetid://11442109170"] = true,
+    ["rbxassetid://123029648649398"] = true,
+    ["rbxassetid://135099305543293"] = true,
+}
+local chainAlertSounds = {
+    ["CurbStomp1"] = "踩踏反击",
+    ["CurbStomp2"] = "踩踏反击",
+    ["Charging"] = "蓄力",
+    ["ChainsawSwing"] = "电锯挥砍",
+    ["ChainsawCharge"] = "电锯蓄力",
+    ["ChainsawSpot"] = "电锯突刺",
+    ["ChokeSwing"] = "突刺",
+}
+local chainAlertConns = {}
+local chainRings = {}
+local chainRingConn = nil
+local RING_RADIUS = 55
+local RING_EXTRA = 0
+local RING_POINTS = 36
+local WALL_HEIGHT = 50
+local ringRotAngle = 0
+local activeDodgeChains = {}
+
+local autoQTEActive = false
+local qteConns = {}
+local QTEFrames = {"QTE", "QTEXSaw", "QTEToma"}
+local MechanicsFrame = lp.PlayerGui:WaitForChild("Ingame"):WaitForChild("MechanicsFrame")
+
+local staminaActive = false
+local combatStaminaActive = false
+local clashActive = false
+local gasActive = false
+local autoPowerActive = false
+local pseudoActive = false
+local pseudoSeat = nil
+local savedAutoStates = {}
+
+local tpwalk = { Active = false, Speed = 1, Conn = nil, CharConn = nil }
+local noclipActive = false
+local noclipConn = nil
+local tp3 = { Active = false, CamLock = false, CamLockConn = nil, Conn = nil, CharConn = nil, SavedMax = nil, SavedMin = nil }
+
+local RemoteGUIs = { Shop = false, Deconstructor = false, Workbench = false }
+local Mouse = lp:GetMouse()
+
+local infAmmoActive = false
+local ammoConns = {}
+local gunMax = {AK47 = 20, Deagle = 7, DoubleBarrel = 2, M1911 = 7}
+local origSyncFunc = nil
+
+local bullet = { TrackActive = false, Simulate = nil, TrailActive = false, TrailColor = Color3.fromRGB(0, 120, 255), TrailLinger = 0.5 }
+
+local noRecoilActive = false
+local noRecoilHooked = false
+local noRecoilTable = nil
+local noRecoilOrig = {}
+
+local ScrapPickupIndicator = nil
+local ScrapCountdownActive = false
+local nofogSaved = {}
+local fullbrightSaved = {}
+local fullbrightConn = nil
+local nofogConns = {}
+
+local POWERSTATION_CF = CFrame.new(-208.299744, -110.604126, -120.227615, 0.994857252, -4.01115097e-09, 0.101287208, 1.21101742e-08, 1, -7.9346087e-08, -0.101287208, 8.01646323e-08, 0.994857252)
+
+local dangerSound = Instance.new("Sound")
+dangerSound.SoundId = "rbxassetid://6518811702"
+dangerSound.Volume = 5
+dangerSound.Parent = CG
+
+-- ===================== 所有功能函数 =====================
+
+-- ---- 玩家 ESP ----
+local function SetupPlayerESP(player)
+    if player == lp then return end
+    local function onCharacter(char)
+        if not PlayerESPSettings.Enabled then return end
+        local hrp = char:WaitForChild("HumanoidRootPart", 5)
+        if not hrp then return end
+        if PlayerESPObjs[player] then PlayerESPObjs[player]:Remove() end
+        PlayerESPObjs[player] = ESP:Add({
+            Entity = player,
+            Part = hrp,
+            Name = player.Name,
+            Color = PlayerESPSettings.Color,
+            Highlight = PlayerESPSettings.Highlight,
+            Box = PlayerESPSettings.Box,
+            Line = PlayerESPSettings.Line,
+            Text = PlayerESPSettings.Text,
+            Distance = PlayerESPSettings.Distance,
+            TextSize = PlayerESPSettings.TextSize,
+            AlwaysOnTop = false,
+        })
+    end
+    player.CharacterAdded:Connect(onCharacter)
+    if player.Character then onCharacter(player.Character) end
+end
+
+local function UpdateAllPlayerESP(key, val)
+    for _, obj in pairs(PlayerESPObjs) do obj:SetConfig(key, val) end
+end
+
+-- ---- Chain ESP ----
+local function CreateChainESP(entity)
+    local hrp = entity:WaitForChild("HumanoidRootPart", 5)
+    if not hrp then return end
+    local obj = ESP:Add({
+        Entity = entity,
+        Part = hrp,
+        Name = entity.Name,
+        Color = ChainESPSettings.Color,
+        Highlight = ChainESPSettings.Highlight,
+        Box = ChainESPSettings.Box,
+        Line = ChainESPSettings.Line,
+        Text = ChainESPSettings.Text,
+        Distance = ChainESPSettings.Distance,
+        TextSize = ChainESPSettings.TextSize,
+        AlwaysOnTop = true,
+        StudsOffset = Vector3.new(0, 3.5, 0),
+        BillboardSize = UDim2.new(0, 300, 0, 60),
+    })
+    if obj then
+        ChainESPObjs[entity] = obj
+        entity.AncestryChanged:Connect(function(_, parent)
+            if not parent then
+                if ChainESPObjs[entity] then
+                    ChainESPObjs[entity]:Remove()
+                    ChainESPObjs[entity] = nil
+                end
+            end
+        end)
+    end
+end
+
+local function UpdateAllChainESP(key, val)
+    for _, obj in pairs(ChainESPObjs) do obj:SetConfig(key, val) end
+end
+
+-- ---- 废品 ESP ----
+local function CreateScrapESP(scrapModel)
+    if ScrapESPObjs[scrapModel] then return end
+    local pivot = scrapModel:GetPivot()
+    local _, bbsize = scrapModel:GetBoundingBox()
+
+    local anchorPart = Instance.new("Part")
+    anchorPart.Anchored = true
+    anchorPart.CanCollide = false
+    anchorPart.CanTouch = false
+    anchorPart.CanQuery = false
+    anchorPart.Transparency = 1
+    anchorPart.Size = bbsize
+    anchorPart.CFrame = pivot
+    anchorPart.Parent = W
+
+    local obj = ESP:Add({
+        Entity = scrapModel,
+        Part = anchorPart,
+        Name = "废品",
+        Color = ScrapESPSettings.Color,
+        Highlight = ScrapESPSettings.Highlight,
+        Box = ScrapESPSettings.Box,
+        Line = ScrapESPSettings.Line,
+        Text = ScrapESPSettings.Text,
+        Distance = ScrapESPSettings.Distance,
+        TextSize = ScrapESPSettings.TextSize,
+        AlwaysOnTop = true,
+        StudsOffset = Vector3.new(0, 2.5, 0),
+    })
+    if not obj then anchorPart:Destroy() return end
+
+    local data = { Obj = obj, Part = anchorPart, Available = false }
+    ScrapESPObjs[scrapModel] = data
+
+    local vals = scrapModel:FindFirstChild("Values")
+    if vals then
+        data.Available = vals:GetAttribute("Available") == true
+        obj:SetEnabled(data.Available)
+        vals:GetAttributeChangedSignal("Available"):Connect(function()
+            data.Available = vals:GetAttribute("Available") == true
+            obj:SetEnabled(data.Available)
+        end)
+    end
+
+    scrapModel.AncestryChanged:Connect(function(_, parent)
+        if not parent then
+            if ScrapESPObjs[scrapModel] then
+                ScrapESPObjs[scrapModel].Obj:Remove()
+                ScrapESPObjs[scrapModel].Part:Destroy()
+                ScrapESPObjs[scrapModel] = nil
+            end
+        end
+    end)
+end
+
+local function UpdateAllScrapESP(key, val)
+    for _, data in pairs(ScrapESPObjs) do data.Obj:SetConfig(key, val) end
+end
+
+-- ---- 区域 ESP ----
+local function CreateAreaESP(areaModel, name)
+    if AreaESPObjs[areaModel] then return end
+    local pivot = areaModel:GetPivot()
+    local _, bbsize = areaModel:GetBoundingBox()
+    local anchorPart = Instance.new("Part")
+    anchorPart.Anchored = true
+    anchorPart.CanCollide = false
+    anchorPart.CanTouch = false
+    anchorPart.CanQuery = false
+    anchorPart.Transparency = 1
+    anchorPart.Size = bbsize
+    anchorPart.CFrame = pivot
+    anchorPart.Parent = W
+    local obj = ESP:Add({
+        Entity = areaModel,
+        Part = anchorPart,
+        Name = name,
+        Color = AreaESPSettings.Color,
+        Highlight = AreaESPSettings.Highlight,
+        Box = AreaESPSettings.Box,
+        Line = AreaESPSettings.Line,
+        Text = AreaESPSettings.Text,
+        Distance = AreaESPSettings.Distance,
+        TextSize = AreaESPSettings.TextSize,
+        AlwaysOnTop = true,
+        StudsOffset = Vector3.new(0, 5, 0),
+        BillboardSize = UDim2.new(0, 300, 0, 50),
+    })
+    if not obj then anchorPart:Destroy() return end
+    AreaESPObjs[areaModel] = { Obj = obj, Part = anchorPart, Name = name }
+end
+
+local function RemoveAreaESP(areaModel)
+    if AreaESPObjs[areaModel] then
+        AreaESPObjs[areaModel].Obj:Remove()
+        AreaESPObjs[areaModel].Part:Destroy()
+        AreaESPObjs[areaModel] = nil
+    end
+end
+
+local function ToggleAreaESP(areaName, enabled)
+    local model = GameSections:FindFirstChild(areaName)
+    if not model then return end
+    local nameMap = { POWERSTATION = "发电站", WareHouse = "仓库", Workshop = "工作区" }
+    if enabled then
+        CreateAreaESP(model, nameMap[areaName] or areaName)
+    else
+        RemoveAreaESP(model)
+    end
+end
+
+local function UpdateAllAreaESP(key, val)
+    for _, data in pairs(AreaESPObjs) do data.Obj:SetConfig(key, val) end
+end
+
+-- ---- 空投 ESP ----
+local function OnAirDropHeli(heli)
+    if not heli:IsA("Model") then return end
+    if not AirDropESPEnabled then return end
+    local airdrop = heli:FindFirstChildWhichIsA("Model", true) or heli
+    Notify("parachute", "空投已出现", 5)
+    if AirDropESPObj then AirDropESPObj:Remove() end
+    AirDropESPObj = ESP:Add({
+        Entity = airdrop,
+        Name = "空投",
+        Color = AirDropESPSettings.Color,
+        Highlight = AirDropESPSettings.Highlight,
+        Box = AirDropESPSettings.Box,
+        Line = AirDropESPSettings.Line,
+        Text = AirDropESPSettings.Text,
+        Distance = AirDropESPSettings.Distance,
+        TextSize = AirDropESPSettings.TextSize,
+        AlwaysOnTop = true,
+        StudsOffset = Vector3.new(0, 5, 0),
+    })
+    heli.AncestryChanged:Connect(function(_, parent)
+        if not parent then
+            if AirDropESPObj then AirDropESPObj:Remove(); AirDropESPObj = nil end
+        end
+    end)
+end
+
+local function EnableAirDropESP()
+    if AirDropConn then return end
+    task.spawn(function()
+        local folder = nil
+        while not folder do
+            folder = GameSections:FindFirstChild("AirDrops")
+            task.wait(1)
+        end
+        for _, v in ipairs(folder:GetChildren()) do
+            if v.Name == "AirDropHeli" then OnAirDropHeli(v) end
+        end
+        AirDropConn = folder.ChildAdded:Connect(function(inst)
+            if inst.Name == "AirDropHeli" then
+                OnAirDropHeli(inst)
+            end
+        end)
+    end)
+end
+
+local function DisableAirDropESP()
+    if AirDropConn then AirDropConn:Disconnect(); AirDropConn = nil end
+    if AirDropESPObj then AirDropESPObj:Remove(); AirDropESPObj = nil end
+end
+
+-- ---- Chain 技能预警 ----
+local function clearChainRings()
+    for _, d in ipairs(chainRings) do
+        for _, p in ipairs(d.Balls) do pcall(function() p:Destroy() end) end
+        for _, p in ipairs(d.Walls) do pcall(function() p:Destroy() end) end
+    end
+    chainRings = {}
+    activeDodgeChains = {}
+    if chainRingConn then chainRingConn:Disconnect(); chainRingConn = nil end
+end
+
+local function makeRingParts()
+    local data = { Balls = {}, Walls = {} }
+    for i = 1, RING_POINTS do
+        local b = Instance.new("Part")
+        b.Size = Vector3.new(0.5, 0.5, 0.5)
+        b.Shape = Enum.PartType.Ball
+        b.Anchored = true
+        b.CanCollide = false
+        b.Material = Enum.Material.Neon
+        b.Color = cAlert.RingColor
+        b.Transparency = cAlert.ShowRing and 0.3 or 1
+        b.Parent = W
+        table.insert(data.Balls, b)
+    end
+    for i = 1, RING_POINTS do
+        local chord = 2 * (RING_RADIUS + RING_EXTRA) * math.sin(math.pi / RING_POINTS)
+        local w = Instance.new("Part")
+        w.Size = Vector3.new(chord + 0.2, WALL_HEIGHT, 1)
+        w.Anchored = true
+        w.CanCollide = true
+        w.Material = Enum.Material.ForceField
+        w.Color = cAlert.RingColor
+        w.Transparency = cAlert.ShowRing and 0.75 or 1
+        w.Parent = W
+        table.insert(data.Walls, w)
+    end
+    return data
+end
+
+local function createChainRings()
+    clearChainRings()
+    for _, chain in ipairs(aiFolder:GetChildren()) do
+        if chain:IsA("Model") then
+            table.insert(chainRings, {Chain = chain, Parts = makeRingParts()})
+        end
+    end
+    ringRotAngle = 0
+    chainRingConn = RS.RenderStepped:Connect(function(dt)
+        if cAlert.RingRotating then ringRotAngle = ringRotAngle + dt * 0.5 end
+        local toRemove = {}
+        for idx, d in ipairs(chainRings) do
+            local chain = d.Chain
+            if not chain or not chain.Parent then
+                for _, p in ipairs(d.Parts.Balls) do pcall(function() p:Destroy() end) end
+                for _, p in ipairs(d.Parts.Walls) do pcall(function() p:Destroy() end) end
+                activeDodgeChains[chain] = nil
+                table.insert(toRemove, idx)
+            else
+                local hrp = chain:FindFirstChild("HumanoidRootPart")
+                if hrp then
+                    local ok, pos = pcall(function() return hrp.Position end)
+                    if ok and pos then
+                        local radius = (RING_RADIUS or 55) + (RING_EXTRA or 0)
+                        local dodgeStart = activeDodgeChains[chain]
+                        local inAlert = dodgeStart and (tick() - dodgeStart < 5)
+                        for i, b in ipairs(d.Parts.Balls) do
+                            local angle = (i / RING_POINTS) * math.pi * 2 + ringRotAngle
+                            b.Position = Vector3.new(
+                                pos.X + math.cos(angle) * radius,
+                                pos.Y - 2.5,
+                                pos.Z + math.sin(angle) * radius
+                            )
+                            b.Color = cAlert.RingColor
+                            b.Transparency = cAlert.ShowRing and 0.3 or 1
+                        end
+                        for i, w in ipairs(d.Parts.Walls) do
+                            local angle = (i / RING_POINTS) * math.pi * 2 + ringRotAngle
+                            w.Position = Vector3.new(
+                                pos.X + math.cos(angle) * radius,
+                                pos.Y + WALL_HEIGHT / 2 - 15,
+                                pos.Z + math.sin(angle) * radius
+                            )
+                            w.CFrame = CFrame.new(w.Position, Vector3.new(pos.X, w.Position.Y, pos.Z))
+                            w.Color = cAlert.RingColor
+                            if inAlert then
+                                w.Transparency = 0.75
+                                w.CanCollide = true
+                            else
+                                w.Transparency = 1
+                                w.CanCollide = false
+                            end
+                        end
+                        if inAlert and cAlert.Dodge then
+                            local char = lp.Character
+                            local myHRP = char and char:FindFirstChild("HumanoidRootPart")
+                            if myHRP then
+                                local dx = myHRP.Position.X - pos.X
+                                local dz = myHRP.Position.Z - pos.Z
+                                local dist = math.sqrt(dx * dx + dz * dz)
+                                if dist < radius then
+                                    local dir = Vector3.new(dx, 0, dz).Unit
+                                    myHRP.CFrame = CFrame.new(pos + dir * (radius + 3), pos)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        for i = #toRemove, 1, -1 do table.remove(chainRings, toRemove[i]) end
+    end)
+end
+
+local function triggerChainAlert(chain, skillName)
+    if cAlert.Notify then
+        Notify("warning", chain.Name .. " 使用 " .. skillName, 2, Color3.fromRGB(255, 0, 0))
+        pcall(function() dangerSound:Play() end)
+    end
+    activeDodgeChains[chain] = tick()
+    if cAlert.Dodge then
+        local char = lp.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local chainHRP = chain:FindFirstChild("HumanoidRootPart")
+        if hrp and chainHRP then
+            local pos = chainHRP.Position
+            local radius = RING_RADIUS + RING_EXTRA
+            local dx = hrp.Position.X - pos.X
+            local dz = hrp.Position.Z - pos.Z
+            local dist = math.sqrt(dx * dx + dz * dz)
+            if dist < radius then
+                local dir = Vector3.new(dx, 0, dz).Unit
+                hrp.CFrame = CFrame.new(pos + dir * (radius + 3), pos)
+            end
+        end
+    end
+end
+
+local function hookChainAnim(chain)
+    if not chain:IsA("Model") then return end
+    local isInState = false
+    local hum = chain:FindFirstChild("Humanoid")
+    local animator = hum and hum:FindFirstChild("Animator")
+    if not animator then
+        local h = chain:WaitForChild("Humanoid", 5)
+        if h then h:WaitForChild("Animator", 5) end
+        animator = h and h:FindFirstChild("Animator")
+    end
+    if animator then
+        table.insert(chainAlertConns, animator.AnimationPlayed:Connect(function(track)
+            local animId = track.Animation and track.Animation.AnimationId or ""
+            local cleanId = animId:match("%d+")
+            local fullId = "rbxassetid://" .. (cleanId or "")
+            local skillName = chainAlertAnims[fullId]
+            if skillName then
+                if chainStateAnims[fullId] then
+                    isInState = true
+                    Notify("info", chain.Name .. " 状态: " .. skillName, 2)
+                    track.Stopped:Connect(function() isInState = false end)
+                else
+                    triggerChainAlert(chain, skillName)
+                    track.Stopped:Connect(function() activeDodgeChains[chain] = nil end)
+                end
+            end
+        end))
+    end
+    for _, desc in ipairs(chain:GetDescendants()) do
+        if desc:IsA("Sound") and chainAlertSounds[desc.Name] then
+            table.insert(chainAlertConns, desc.Played:Connect(function()
+                if not isInState then
+                    triggerChainAlert(chain, chainAlertSounds[desc.Name])
+                end
+            end))
+        end
+    end
+end
+
+local function setupChainAlert()
+    for _, conn in ipairs(chainAlertConns) do conn:Disconnect() end
+    chainAlertConns = {}
+    for _, chain in ipairs(aiFolder:GetChildren()) do hookChainAnim(chain) end
+    table.insert(chainAlertConns, aiFolder.ChildAdded:Connect(function(child)
+        if cAlert.Active then
+            hookChainAnim(child)
+            if child:IsA("Model") then
+                table.insert(chainRings, {Chain = child, Parts = makeRingParts()})
+            end
+        end
+    end))
+end
+
+-- ---- 自动 QTE ----
+local KeyCodeMap = {
+    A=0x41, B=0x42, C=0x43, D=0x44, E=0x45, F=0x46, G=0x47, H=0x48,
+    I=0x49, J=0x4A, K=0x4B, L=0x4C, M=0x4D, N=0x4E, O=0x4F, P=0x50,
+    Q=0x51, R=0x52, S=0x53, T=0x54, U=0x55, V=0x56, W=0x57, X=0x58,
+    Y=0x59, Z=0x5A, Space=0x20,
+}
+
+local function tryFireQTE(frame)
+    local ib = frame:FindFirstChild("ImageButton")
+    local pc = ib and ib:FindFirstChild("PC")
+    local keyName = pc and pc.Text or ""
+    pcall(function()
+        if ib then
+            for _, conn in pairs(getconnections(ib.MouseButton1Click)) do
+                conn:Fire()
+            end
+            for _, conn in pairs(getconnections(ib.Activated)) do
+                conn:Fire()
+            end
+        end
+    end)
+    pcall(function()
+        local ek = Enum.KeyCode[keyName]
+        if ek then
+            for _, conn in pairs(getconnections(UIS.InputBegan)) do
+                conn:Fire({KeyCode = ek, UserInputType = Enum.UserInputType.Keyboard})
+            end
+        end
+    end)
+    pcall(function()
+        local code = KeyCodeMap[keyName]
+        if code and keypress then
+            keypress(code)
+            task.wait(0.05)
+            keyrelease(code)
+        end
+    end)
+end
+
+local function setupQTE(frame)
+    if not frame then return end
+    table.insert(qteConns, frame:GetPropertyChangedSignal("Visible"):Connect(function()
+        if autoQTEActive and frame.Visible then
+            tryFireQTE(frame)
+        end
+    end))
+    if frame.Visible and autoQTEActive then
+        tryFireQTE(frame)
+    end
+end
+
+-- ---- 伪无敌 ----
+local function togglePseudoInvincible()
+    local char = lp.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local torso = char and (char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso"))
+    if not hrp or not torso then
+        Notify("xmark", "角色未就绪", 2)
+        return
+    end
+
+    pseudoActive = not pseudoActive
+
+    if pseudoActive then
+        local blackGui = Instance.new("ScreenGui")
+        blackGui.Name = "_BlackScreen"
+        blackGui.IgnoreGuiInset = true
+        blackGui.DisplayOrder = 999
+        blackGui.Parent = lp.PlayerGui
+        local blackFrame = Instance.new("Frame")
+        blackFrame.BackgroundColor3 = Color3.new(0, 0, 0)
+        blackFrame.Size = UDim2.new(1, 0, 1, 0)
+        blackFrame.BorderSizePixel = 0
+        blackFrame.Parent = blackGui
+
+        local savedpos = hrp.CFrame
+        hrp.CFrame = CFrame.new(-25.95, 84, 3537.55)
+        task.wait(0.15)
+        local seat = Instance.new("Seat")
+        seat.Name = ""
+        seat.Anchored = false
+        seat.CanCollide = false
+        seat.Transparency = 1
+        seat.Position = Vector3.new(95, 84, 37.55)
+        seat.Parent = workspace
+        local weld = Instance.new("Weld")
+        weld.Part0 = seat
+        weld.Part1 = torso
+        weld.Parent = seat
+        task.wait()
+        seat.CFrame = savedpos
+        pseudoSeat = seat
+
+        task.wait(0.5)
+        blackGui:Destroy()
+
+        savedAutoStates = {}
+        if autoPowerActive then
+            savedAutoStates.autoPower = true
+            pcall(function() MyFlags["AutoPower"]:SetValue(false) end)
+            Notify("xmark", "自动发电站已自动关闭", 3)
+            task.wait(0.2)
+        end
+        if cAlert.Dodge then
+            savedAutoStates.dodge = true
+            pcall(function() MyFlags["ChainAlertDodge"]:SetValue(false) end)
+            Notify("xmark", "自动躲避已自动关闭", 3)
+            task.wait(0.2)
+        end
+        if AutoCollectSettings.Enabled then
+            savedAutoStates.autoCollect = true
+            pcall(function() MyFlags["AutoCollect"]:SetValue(false) end)
+            Notify("xmark", "自动收集废料已自动关闭", 3)
+        end
+    else
+        local blackGui = Instance.new("ScreenGui")
+        blackGui.Name = "_BlackScreen"
+        blackGui.IgnoreGuiInset = true
+        blackGui.DisplayOrder = 999
+        blackGui.Parent = lp.PlayerGui
+        local blackFrame = Instance.new("Frame")
+        blackFrame.BackgroundColor3 = Color3.new(0, 0, 0)
+        blackFrame.Size = UDim2.new(1, 0, 1, 0)
+        blackFrame.BorderSizePixel = 0
+        blackFrame.Parent = blackGui
+
+        if pseudoSeat then
+            pseudoSeat:Destroy()
+            pseudoSeat = nil
+        end
+
+        task.wait(0.5)
+        blackGui:Destroy()
+
+        if savedAutoStates.autoPower then
+            pcall(function() MyFlags["AutoPower"]:SetValue(true) end)
+            Notify("check", "自动发电站已自动开启", 3)
+            task.wait(0.2)
+        end
+        if savedAutoStates.dodge then
+            pcall(function() MyFlags["ChainAlertDodge"]:SetValue(true) end)
+            Notify("check", "自动躲避已自动开启", 3)
+            task.wait(0.2)
+        end
+        if savedAutoStates.autoCollect then
+            pcall(function() MyFlags["AutoCollect"]:SetValue(true) end)
+            Notify("check", "自动收集废料已自动开启", 3)
+        end
+        savedAutoStates = {}
+    end
+end
+
+-- ---- 速度 ----
+local function startTPWalk()
+    if tpwalk.Conn then tpwalk.Conn:Disconnect() end
+    tpwalk.Conn = RS.RenderStepped:Connect(function(delta)
+        if not tpwalk.Active then return end
+        local char = lp.Character
+        if not char then return end
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildWhichIsA("Humanoid")
+        if not hrp or not hum then return end
+        if hum.MoveDirection.Magnitude > 0 then
+            hrp.CFrame = hrp.CFrame + hum.MoveDirection * tpwalk.Speed * delta * 16
+        end
+    end)
+end
+
+local function setupTPWalk()
+    if tpwalk.CharConn then tpwalk.CharConn:Disconnect() end
+    tpwalk.CharConn = lp.CharacterAdded:Connect(function(char)
+        task.wait(0.5)
+        if tpwalk.Active then startTPWalk() end
+    end)
+    if tpwalk.Active then startTPWalk() end
+end
+
+-- ---- 第三人称 ----
+local function enforceThirdPerson()
+    if tp3.Conn then tp3.Conn:Disconnect() end
+    tp3.Conn = RS.RenderStepped:Connect(function()
+        if not tp3.Active then return end
+        pcall(function()
+            if lp.CameraMode ~= Enum.CameraMode.Classic then lp.CameraMode = Enum.CameraMode.Classic end
+            if lp.CameraMaxZoomDistance ~= 20 then lp.CameraMaxZoomDistance = 20 end
+            if lp.CameraMinZoomDistance ~= 5 then lp.CameraMinZoomDistance = 5 end
+        end)
+    end)
+    if tp3.CharConn then tp3.CharConn:Disconnect() end
+    tp3.CharConn = lp.CharacterAdded:Connect(function()
+        task.wait(0.5)
+        if tp3.Active then
+            pcall(function()
+                lp.CameraMode = Enum.CameraMode.Classic
+                lp.CameraMaxZoomDistance = 20
+                lp.CameraMinZoomDistance = 5
+            end)
+        end
+    end)
+end
+
+local function updateCameraLock()
+    if tp3.CamLockConn then tp3.CamLockConn:Disconnect(); tp3.CamLockConn = nil end
+    if tp3.Active and tp3.CamLock then
+        tp3.CamLockConn = RS.RenderStepped:Connect(function()
+            local char = lp.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            local hum = char and char:FindFirstChild("Humanoid")
+            if hrp and hum then
+                local camCF = Cam.CFrame
+                local lookDir = camCF.LookVector
+                hrp.CFrame = CFrame.new(hrp.Position, hrp.Position + Vector3.new(lookDir.X, 0, lookDir.Z))
+            end
+        end)
+    end
+end
+
+-- ---- 远程界面 ----
+local function UpdateMouseLock()
+    local anyActive = RemoteGUIs.Shop or RemoteGUIs.Deconstructor or RemoteGUIs.Workbench
+    local uiVisible = Window and Window.Signal and Window.Signal:GetValue()
+    if anyActive or uiVisible then
+        UIS.MouseBehavior = Enum.MouseBehavior.Default
+        UIS.MouseIconEnabled = true
+        Mouse.Icon = ""
+    end
+end
+
+local function isDaytime()
+    local t = valuesFolder:GetAttribute("RoundTime")
+    return not (type(t) == "number" and t > 0)
+end
+
+local function SetRemoteGui(name, visible)
+    if visible and name == "Shop" and not isDaytime() then
+        Logger.new("xmark", "商店只能在白天打开", 2)
+        pcall(function() errorSound:Play() end)
+        return false
+    end
+    RemoteGUIs[name] = visible
+    local sg = lp.PlayerGui:FindFirstChild("Ingame")
+    if sg then local gui = sg:FindFirstChild(name) if gui then gui.Visible = visible end end
+    UpdateMouseLock()
+    return true
+end
+
+-- ---- 无限弹药 ----
+local function setupAmmoHooks()
+    for _, c in ipairs(ammoConns) do pcall(function() c:Disconnect() end) end
+    ammoConns = {}
+
+    local char = lp.Character
+    if not char then return end
+    local items = char:FindFirstChild("Items")
+    if not items then return end
+    local ch = char:FindFirstChild("CharacterHandler")
+    if not ch then return end
+    local remotes = ch:FindFirstChild("Contents") and ch.Contents:FindFirstChild("Remotes")
+    if not remotes then return end
+    local interact = remotes:FindFirstChild("Interact")
+    if not interact then return end
+
+    local conns = getconnections(interact.OnClientEvent)
+    if conns and #conns > 0 then
+        local origConn = conns[1]
+        origSyncFunc = origConn.Function
+        origConn:Disable()
+        local newConn = interact.OnClientEvent:Connect(function(action, gunName, ammoData)
+            if infAmmoActive and action == "Sync" and gunMax[gunName] then
+                ammoData = {gunMax[gunName], 999}
+            end
+            pcall(origSyncFunc, action, gunName, ammoData)
+        end)
+        table.insert(ammoConns, newConn)
+    end
+
+    for gunName, maxAmmo in pairs(gunMax) do
+        local gun = items:FindFirstChild(gunName)
+        if gun then
+            local c1 = gun:GetAttributeChangedSignal("Ammo"):Connect(function()
+                if not infAmmoActive then return end
+                local val = gun:GetAttribute("Ammo")
+                if val and val < maxAmmo then
+                    gun:SetAttribute("Ammo", maxAmmo)
+                end
+            end)
+            local c2 = gun:GetAttributeChangedSignal("Reserve"):Connect(function()
+                if not infAmmoActive then return end
+                local val = gun:GetAttribute("Reserve")
+                if val and val < 999 then
+                    gun:SetAttribute("Reserve", 999)
+                end
+            end)
+            table.insert(ammoConns, c1)
+            table.insert(ammoConns, c2)
+            gun:SetAttribute("Ammo", maxAmmo)
+            gun:SetAttribute("Reserve", 999)
+        end
+    end
+
+    pcall(function()
+        local playerGui = lp:FindFirstChild("PlayerGui")
+        local ingame = playerGui and playerGui:FindFirstChild("Ingame")
+        local mechanics = ingame and ingame:FindFirstChild("MechanicsFrame")
+        local gunUI = mechanics and mechanics:FindFirstChild("GunUI")
+        if gunUI then
+            local ammoText = gunUI:FindFirstChild("Ammo")
+            local reserveText = gunUI:FindFirstChild("AmmoInStore")
+            if ammoText then
+                local c = ammoText:GetPropertyChangedSignal("Text"):Connect(function()
+                    if not infAmmoActive then return end
+                    for gunName, maxAmmo in pairs(gunMax) do
+                        local gun = items:FindFirstChild(gunName)
+                        if gun and gun:GetAttribute("Equipped") then
+                            ammoText.Text = tostring(maxAmmo)
+                            return
+                        end
+                    end
+                end)
+                table.insert(ammoConns, c)
+            end
+            if reserveText then
+                local c = reserveText:GetPropertyChangedSignal("Text"):Connect(function()
+                    if not infAmmoActive then return end
+                    reserveText.Text = "999"
+                end)
+                table.insert(ammoConns, c)
+            end
+        end
+    end)
+end
+
+-- ---- 子弹追踪 ----
+local function getNearestEnemyPos()
+    local char = lp.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return nil end
+    local nearDist = math.huge
+    local nearPos = nil
+    for _, chain in ipairs(aiFolder:GetChildren()) do
+        if chain:IsA("Model") then
+            local cHRP = chain:FindFirstChild("HumanoidRootPart")
+            local cHum = chain:FindFirstChild("Humanoid")
+            if cHRP and cHum and cHum.Health > 0 then
+                local dist = (hrp.Position - cHRP.Position).Magnitude
+                if dist < nearDist then
+                    nearDist = dist
+                    nearPos = cHRP.Position
+                end
+            end
+        end
+    end
+    return nearPos
+end
+
+local function createBulletTrail(from, to)
+    local linger = bullet.TrailLinger or 0.5
+    local part = Instance.new("Part")
+    part.Anchored = true
+    part.CanCollide = false
+    part.Material = Enum.Material.Neon
+    part.Color = bullet.TrailColor
+    part.Size = Vector3.new(0.05, 0.05, (to - from).Magnitude)
+    part.CFrame = CFrame.new(from, to) * CFrame.new(0, 0, -part.Size.Z / 2)
+    part.Transparency = 0
+    part.Parent = W
+    task.spawn(function()
+        local steps = 20
+        local stepTime = linger / steps
+        for i = 1, steps do
+            task.wait(stepTime)
+            part.Transparency = i / steps
+        end
+        part:Destroy()
+    end)
+end
+
+local function setupBulletTrack()
+    local PH = require(game:GetService("ReplicatedStorage").GameStuff.Modules.ProjectileHandler)
+    if not PH or not PH.SimulateProjectile then return false end
+    bullet.Simulate = PH.SimulateProjectile
+    local hookFunc = function(self, p135, p136, p137, p138, p139, p140, p141, p142, p143, p144, p145, p146)
+        if bullet.TrackActive and p138 and p139 then
+            local enemyPos = getNearestEnemyPos()
+            if enemyPos then
+                local firePos = p139.WorldPosition
+                if bullet.TrailActive then
+                    createBulletTrail(firePos, enemyPos)
+                end
+                local newDir = (enemyPos - firePos).Unit
+                local newDirs = {}
+                for i = 1, #p138 do
+                    newDirs[i] = newDir
+                end
+                p138 = newDirs
+            end
+        end
+        return bullet.Simulate(self, p135, p136, p137, p138, p139, p140, p141, p142, p143, p144, p145, p146)
+    end
+    if newcclosure then
+        PH.SimulateProjectile = newcclosure(hookFunc)
+    else
+        PH.SimulateProjectile = hookFunc
+    end
+    return true
+end
+
+-- ---- 无后坐力 ----
+local function hookRecoil()
+    if noRecoilHooked then return end
+    pcall(function()
+        for _, v in pairs(getgc(true)) do
+            if type(v) == "table" and rawget(v, "AKRecoil") then
+                noRecoilTable = v
+                for _, fname in ipairs({"AKRecoil", "DeagleRecoil", "M1911Recoil", "DBRecoil", "CamShake1", "Shake"}) do
+                    if rawget(v, fname) and type(rawget(v, fname)) == "function" then
+                        noRecoilOrig[fname] = rawget(v, fname)
+                        rawset(v, fname, function() end)
+                    end
+                end
+                noRecoilHooked = true
+                break
+            end
+        end
+    end)
+end
+
+local function restoreRecoil()
+    if not noRecoilTable then return end
+    pcall(function()
+        for fname, orig in pairs(noRecoilOrig) do
+            rawset(noRecoilTable, fname, orig)
+        end
+        noRecoilOrig = {}
+        noRecoilHooked = false
+        noRecoilTable = nil
+    end)
+end
+
+-- ---- 废品拾取数量获取 ----
+local function getScrapNum()
+    local ok, result = pcall(function()
+        local label = lp.PlayerGui.Ingame.Deconstructor.MainFrame.Frame.CurrentScrap
+        local num = label.Text:match("%d+")
+        if num then return tonumber(num) end
+    end)
+    if ok and result then return result end
+    return nil
+end
+
+-- ---- 发电站交互 ----
+local function fireInteract(model)
+    local pp = model:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if pp then fireproximityprompt(pp) return true end
+    local cd = model:FindFirstChildWhichIsA("ClickDetector", true)
+    if cd then fireclickdetector(cd) return true end
+    return false
+end
+
+-- ===================== 后台循环任务 =====================
+
+-- 蓝图解锁
+task.spawn(function()
+    local blueprints = lp:WaitForChild("PlayerStats"):WaitForChild("Blueprints")
+    local bpDisplay = {
+        CombatKnife = "战斗小刀",
+        DoubleBarrel = "双管霰弹枪",
+        M1911 = "M1911手枪",
+        Machete = "砍刀",
+        Deagle = "沙漠之鹰",
+        SpellBook = "魔法书"
+    }
+    local blue = Color3.fromRGB(70, 130, 255)
+    for _, name in ipairs({"CombatKnife", "DoubleBarrel", "M1911", "Machete", "Deagle", "SpellBook"}) do
+        pcall(function()
+            if blueprints:GetAttribute(name) ~= nil then
+                blueprints:SetAttribute(name, true)
+                if Logger then
+                    Logger.new("check", bpDisplay[name] or name .. " 已解锁", 10, blue)
+                end
+                pcall(function() notifySound:Play() end)
+                task.wait(0.3)
+            end
+        end)
+    end
+    local pg = lp:WaitForChild("PlayerGui")
+    local ingame = pg:WaitForChild("Ingame")
+    local wb = ingame:WaitForChild("Workbench"):WaitForChild("MainFrame"):WaitForChild("Frame"):WaitForChild("Menu"):WaitForChild("Blueprints")
+    local bpNames = {"Deagle", "CombatKnife", "DoubleBarrel", "M1911", "Machete", "SpellBook"}
+    local function showBlueprints()
+        for _, name in ipairs(bpNames) do
+            pcall(function()
+                local frame = wb:FindFirstChild(name)
+                if frame then
+                    frame.Visible = true
+                    local lock = frame:FindFirstChild("LockGradient")
+                    if lock then lock.Visible = false end
+                end
+            end)
+        end
+    end
+    showBlueprints()
+    wb.DescendantAdded:Connect(function(child)
+        task.wait(0.1)
+        showBlueprints()
+    end)
+end)
+
+-- SavedItems 解锁
+task.spawn(function()
+    local saved = lp:WaitForChild("PlayerStats"):WaitForChild("SavedItems")
+    for _, name in ipairs({"AK47"}) do
+        pcall(function()
+            if saved:GetAttribute(name) ~= nil then saved:SetAttribute(name, true) end
+        end)
+    end
+end)
+
+-- 时间/电力指示器
+task.spawn(function()
+    while true do
+        local t = valuesFolder:GetAttribute("RoundTime")
+        local p = valuesFolder:GetAttribute("Power")
+        if type(t) == "number" and t > 0 then
+        end
+        if type(p) == "number" then
+            if p <= 10 then
+            end
+        end
+        task.wait(0.5)
+    end
+end)
+
+-- Chain 信息更新
+task.spawn(function()
+    while true do
+        if ChainESPSettings.Enabled and ChainESPSettings.Info then
+            for entity, obj in pairs(ChainESPObjs) do
+                if entity and entity.Parent then
+                    local attrs = entity:GetAttributes()
+                    obj:SetInfo(string.format("怒气: %.1f | 窒息: %.1f%% | 重击: %.1f", attrs.Anger or 0, attrs.ChokeMeter or 0, attrs.Burst or 0))
+                end
+            end
+        end
+        task.wait(0.5)
+    end
+end)
+
+-- 鼠标锁定循环
+task.spawn(function()
+    while true do
+        local anyActive = RemoteGUIs.Shop or RemoteGUIs.Deconstructor or RemoteGUIs.Workbench
+        local uiVisible = Window and Window.Signal and Window.Signal:GetValue()
+        if anyActive or uiVisible then
+            UIS.MouseBehavior = Enum.MouseBehavior.Default
+            UIS.MouseIconEnabled = true
+            Mouse.Icon = ""
+        end
+        task.wait(0.1)
+    end
+end)
+
+-- AK47 徽章绕过
+task.spawn(function()
+    local BadgeService = game:GetService("BadgeService")
+    local old
+    old = hookfunction(BadgeService.UserHasBadgeAsync, function(self, userId, badgeId)
+        if badgeId == 1224768178420330 then
+            return true
+        end
+        return old(self, userId, badgeId)
+    end)
+    Notify("check", "AK47购买徽章以绕过", 10, Color3.fromRGB(170, 0, 255))
+end)
+
+-- 角色重生挂钩
+lp.CharacterAdded:Connect(function()
+    if infAmmoActive then
+        task.wait(1)
+        setupAmmoHooks()
+    end
+    if noRecoilActive then
+        task.wait(1)
+        noRecoilHooked = false
+        hookRecoil()
+    end
+end)
+
+-- 玩家添加/移除
+P.PlayerAdded:Connect(function(p)
+    if p ~= lp and PlayerESPSettings.Enabled then SetupPlayerESP(p) end
+end)
+P.PlayerRemoving:Connect(function(p)
+    if PlayerESPObjs[p] then PlayerESPObjs[p]:Remove() PlayerESPObjs[p] = nil end
+end)
+
+-- AI 添加
+aiFolder.ChildAdded:Connect(function(inst)
+    if ChainESPSettings.Enabled and inst:IsA("Model") and inst:FindFirstChild("Humanoid") then
+        task.spawn(function()
+            inst:WaitForChild("HumanoidRootPart", 10)
+            if inst.Parent then CreateChainESP(inst) end
+        end)
+    end
+end)
+
+-- 废品添加/移除
+ScrapFolder.ChildAdded:Connect(function(inst)
+    if ScrapESPSettings.Enabled and inst:IsA("Model") and inst:GetAttribute("Scrap") ~= nil then
+        CreateScrapESP(inst)
+    end
+end)
+
+ScrapFolder.ChildRemoved:Connect(function(inst)
+    if ScrapESPObjs[inst] then
+        ScrapESPObjs[inst].Obj:Remove()
+        ScrapESPObjs[inst].Part:Destroy()
+        ScrapESPObjs[inst] = nil
+    end
+end)
+
+-- ===================== 构建 UI 控件 =====================
+
+-- ---------- 主要标签页 ----------
+Tabs.Main:AddLeftGroupbox("信息"):AddLabel("欢迎使用 NeverLose CHAIN 辅助\n当前版本: 2.0\n\n按 Insert 键打开/关闭菜单")
+
+-- ---------- 绘制（Esp）标签页 ----------
+local ESPTab = Tabs.Esp
+local ESPSectionLeft = ESPTab:AddLeftGroupbox("玩家 & chain")
+local ESPSectionRight = ESPTab:AddRightGroupbox("区域 & 东西")
+
+-- 玩家 ESP
+ESPSectionLeft:AddLabel("玩家 ESP")
+local playerToggle = ESPSectionLeft:AddToggle("PlayerESP", {
+    Text = "开启",
+    Default = false,
+    Callback = function(v)
+        PlayerESPSettings.Enabled = v
+        if v then
+            for _, player in ipairs(P:GetPlayers()) do
+                if player ~= lp then SetupPlayerESP(player) end
+            end
+        else
+            for player, obj in pairs(PlayerESPObjs) do obj:Remove() end
+            table.clear(PlayerESPObjs)
+        end
+    end
+})
+MyFlags["PlayerESP"] = playerToggle
+
+ESPSectionLeft:AddColorPicker("PlayerColor", {
+    Text = "颜色",
+    Default = Color3.fromRGB(0, 120, 255),
+    Callback = function(color)
+        PlayerESPSettings.Color = color
+        for _, obj in pairs(PlayerESPObjs) do obj:SetColor(color) end
+    end
+})
+
+ESPSectionLeft:AddLabel("子选项")
+local playerSubs = {
+    {flag="PlayerHighlight", text="高亮", default=true},
+    {flag="PlayerBox", text="方框", default=true},
+    {flag="PlayerText", text="名称", default=true},
+    {flag="PlayerDistance", text="距离", default=true},
+    {flag="PlayerLine", text="线条", default=false},
+}
+for _, opt in ipairs(playerSubs) do
+    local tog = ESPSectionLeft:AddToggle(opt.flag, {
+        Text = opt.text,
+        Default = opt.default,
+        Callback = function(v)
+            local key = opt.flag:gsub("Player","")
+            PlayerESPSettings[key] = v
+            UpdateAllPlayerESP(key, v)
+        end
+    })
+    MyFlags[opt.flag] = tog
+end
+ESPSectionLeft:AddSlider("PlayerTextSize", {
+    Text = "文字大小",
+    Default = 14,
+    Min = 8,
+    Max = 24,
+    Rounding = 0,
+    Callback = function(v)
+        PlayerESPSettings.TextSize = v
+        UpdateAllPlayerESP("TextSize", v)
+    end
+})
+
+-- chain ESP
+ESPSectionLeft:AddDivider()
+ESPSectionLeft:AddLabel("chain ESP")
+local chainToggle = ESPSectionLeft:AddToggle("ChainESP", {
+    Text = "开启",
+    Default = false,
+    Callback = function(v)
+        ChainESPSettings.Enabled = v
+        if v then
+            for _, c in ipairs(aiFolder:GetChildren()) do
+                if c:IsA("Model") and c:FindFirstChild("Humanoid") then
+                    CreateChainESP(c)
+                end
+            end
+        else
+            for entity, obj in pairs(ChainESPObjs) do obj:Remove() end
+            table.clear(ChainESPObjs)
+        end
+    end
+})
+MyFlags["ChainESP"] = chainToggle
+
+ESPSectionLeft:AddColorPicker("ChainColor", {
+    Text = "颜色",
+    Default = Color3.fromRGB(255, 21, 21),
+    Callback = function(color)
+        ChainESPSettings.Color = color
+        for _, obj in pairs(ChainESPObjs) do obj:SetColor(color) end
+    end
+})
+
+ESPSectionLeft:AddLabel("子选项")
+local chainSubs = {
+    {flag="ChainHighlight", text="高亮", default=true},
+    {flag="ChainBox", text="方框", default=true},
+    {flag="ChainText", text="名称", default=true},
+    {flag="ChainDistance", text="距离", default=true},
+    {flag="ChainLine", text="线条", default=true},
+    {flag="ChainInfo", text="信息", default=true},
+}
+for _, opt in ipairs(chainSubs) do
+    local tog = ESPSectionLeft:AddToggle(opt.flag, {
+        Text = opt.text,
+        Default = opt.default,
+        Callback = function(v)
+            local key = opt.flag:gsub("Chain","")
+            ChainESPSettings[key] = v
+            UpdateAllChainESP(key, v)
+        end
+    })
+    MyFlags[opt.flag] = tog
+end
+ESPSectionLeft:AddSlider("ChainTextSize", {
+    Text = "文字大小",
+    Default = 14,
+    Min = 8,
+    Max = 24,
+    Rounding = 0,
+    Callback = function(v)
+        ChainESPSettings.TextSize = v
+        UpdateAllChainESP("TextSize", v)
+    end
+})
+
+-- 区域 ESP
+ESPSectionRight:AddLabel("区域 ESP")
+local areaModels = {
+    {flag="PowerStationESP", text="发电站", model="POWERSTATION"},
+    {flag="WareHouseESP", text="仓库", model="WareHouse"},
+    {flag="WorkshopESP", text="工作区", model="Workshop"},
+}
+for _, area in ipairs(areaModels) do
+    local tog = ESPSectionRight:AddToggle(area.flag, {
+        Text = area.text,
+        Default = false,
+        Callback = function(v)
+            AreaESPSettings[area.flag:gsub("ESP","")] = v
+            ToggleAreaESP(area.model, v)
+        end
+    })
+    MyFlags[area.flag] = tog
+    ESPSectionRight:AddColorPicker(area.flag .. "Color", {
+        Text = area.text .. "颜色",
+        Default = Color3.fromRGB(255, 255, 0),
+        Callback = function(color)
+            AreaESPSettings.Color = color
+            local model = GameSections:FindFirstChild(area.model)
+            if model and AreaESPObjs[model] then AreaESPObjs[model].Obj:SetColor(color) end
+        end
+    })
+end
+ESPSectionRight:AddLabel("区域通用选项")
+local areaSubs = {
+    {flag="AreaHighlight", text="高亮", default=true},
+    {flag="AreaBox", text="方框", default=true},
+    {flag="AreaText", text="名称", default=true},
+    {flag="AreaDistance", text="距离", default=true},
+    {flag="AreaLine", text="线条", default=false},
+}
+for _, opt in ipairs(areaSubs) do
+    local tog = ESPSectionRight:AddToggle(opt.flag, {
+        Text = opt.text,
+        Default = opt.default,
+        Callback = function(v)
+            local key = opt.flag:gsub("Area","")
+            AreaESPSettings[key] = v
+            UpdateAllAreaESP(key, v)
+        end
+    })
+    MyFlags[opt.flag] = tog
+end
+ESPSectionRight:AddSlider("AreaTextSize", {
+    Text = "文字大小",
+    Default = 14,
+    Min = 8,
+    Max = 24,
+    Rounding = 0,
+    Callback = function(v)
+        AreaESPSettings.TextSize = v
+        UpdateAllAreaESP("TextSize", v)
+    end
+})
+
+-- 废品 ESP
+ESPSectionRight:AddDivider()
+ESPSectionRight:AddLabel("废品 ESP")
+local scrapToggle = ESPSectionRight:AddToggle("ScrapESP", {
+    Text = "开启",
+    Default = false,
+    Callback = function(v)
+        ScrapESPSettings.Enabled = v
+        if v then
+            for _, scrap in ipairs(ScrapFolder:GetChildren()) do
+                if scrap:IsA("Model") and scrap:GetAttribute("Scrap") ~= nil then
+                    CreateScrapESP(scrap)
+                end
+            end
+        else
+            for model, data in pairs(ScrapESPObjs) do
+                data.Obj:Remove()
+                data.Part:Destroy()
+            end
+            ScrapESPObjs = {}
+        end
+    end
+})
+MyFlags["ScrapESP"] = scrapToggle
+
+ESPSectionRight:AddColorPicker("ScrapColor", {
+    Text = "颜色",
+    Default = Color3.fromRGB(255, 200, 0),
+    Callback = function(color)
+        ScrapESPSettings.Color = color
+        for _, data in pairs(ScrapESPObjs) do data.Obj:SetColor(color) end
+    end
+})
+local scrapSubs = {
+    {flag="ScrapHighlight", text="高亮", default=true},
+    {flag="ScrapBox", text="方框", default=true},
+    {flag="ScrapText", text="名称", default=true},
+    {flag="ScrapDistance", text="距离", default=true},
+    {flag="ScrapLine", text="线条", default=false},
+}
+for _, opt in ipairs(scrapSubs) do
+    local tog = ESPSectionRight:AddToggle(opt.flag, {
+        Text = opt.text,
+        Default = opt.default,
+        Callback = function(v)
+            local key = opt.flag:gsub("Scrap","")
+            ScrapESPSettings[key] = v
+            UpdateAllScrapESP(key, v)
+        end
+    })
+    MyFlags[opt.flag] = tog
+end
+ESPSectionRight:AddSlider("ScrapTextSize", {
+    Text = "文字大小",
+    Default = 14,
+    Min = 8,
+    Max = 24,
+    Rounding = 0,
+    Callback = function(v)
+        ScrapESPSettings.TextSize = v
+        UpdateAllScrapESP("TextSize", v)
+    end
+})
+
+-- 空投 ESP
+ESPSectionRight:AddDivider()
+ESPSectionRight:AddLabel("空投 ESP")
+local airToggle = ESPSectionRight:AddToggle("AirDropESP", {
+    Text = "开启",
+    Default = false,
+    Callback = function(v)
+        AirDropESPEnabled = v
+        if v then EnableAirDropESP() else DisableAirDropESP() end
+    end
+})
+MyFlags["AirDropESP"] = airToggle
+
+ESPSectionRight:AddColorPicker("AirDropColor", {
+    Text = "颜色",
+    Default = Color3.fromRGB(170, 0, 255),
+    Callback = function(color)
+        AirDropESPSettings.Color = color
+        if AirDropESPObj then AirDropESPObj:SetColor(color) end
+    end
+})
+local airSubs = {
+    {flag="AirDropHighlight", text="高亮", default=true},
+    {flag="AirDropBox", text="方框", default=true},
+    {flag="AirDropText", text="名称", default=true},
+    {flag="AirDropDistance", text="距离", default=true},
+    {flag="AirDropLine", text="线条", default=true},
+}
+for _, opt in ipairs(airSubs) do
+    local tog = ESPSectionRight:AddToggle(opt.flag, {
+        Text = opt.text,
+        Default = opt.default,
+        Callback = function(v)
+            local key = opt.flag:gsub("AirDrop","")
+            AirDropESPSettings[key] = v
+            if AirDropESPObj then AirDropESPObj:SetConfig(key, v) end
+        end
+    })
+    MyFlags[opt.flag] = tog
+end
+ESPSectionRight:AddSlider("AirDropTextSize", {
+    Text = "文字大小",
+    Default = 14,
+    Min = 8,
+    Max = 24,
+    Rounding = 0,
+    Callback = function(v)
+        AirDropESPSettings.TextSize = v
+        if AirDropESPObj then AirDropESPObj:SetConfig("TextSize", v) end
+    end
+})
+
+-- ---------- 玩家（Aimbot）标签页 ----------
+local PlayerTab = Tabs.Aimbot
+
+-- 人物移动（左侧）
+local PlayerSection = PlayerTab:AddLeftGroupbox("人物移动")
+
+-- 速度
+local tpWalkToggle = PlayerSection:AddToggle("TPWalk", {
+    Text = "速度",
+    Default = false,
+    Callback = function(v)
+        tpwalk.Active = v
+        if v then
+            setupTPWalk()
+        else
+            if tpwalk.Conn then tpwalk.Conn:Disconnect() tpwalk.Conn = nil end
+            if tpwalk.CharConn then tpwalk.CharConn:Disconnect() tpwalk.CharConn = nil end
+        end
+    end
+})
+MyFlags["TPWalk"] = tpWalkToggle
+
+PlayerSection:AddSlider("TPWalkSpeed", {
+    Text = "速度值",
+    Default = 1,
+    Min = 1,
+    Max = 10,
+    Rounding = 1,
+    Callback = function(v)
+        tpwalk.Speed = v
+    end
+})
+
+local tpKey = PlayerSection:AddKeyPicker("TPWalkKey", {
+    Text = "快捷键",
+    Default = "",
+    NoUI = false,
+})
+MyFlags["TPWalkKey"] = tpKey
+
+-- 穿墙
+local noclipToggle = PlayerSection:AddToggle("Noclip", {
+    Text = "穿墙",
+    Default = false,
+    Callback = function(v)
+        noclipActive = v
+        if noclipConn then noclipConn:Disconnect() noclipConn = nil end
+        if v then
+            noclipConn = RS.Stepped:Connect(function()
+                local char = lp.Character
+                if not char then return end
+                for _, part in ipairs(char:GetDescendants()) do
+                    if part:IsA("BasePart") then
+                        part.CanCollide = false
+                    end
+                end
+            end)
+        end
+    end
+})
+MyFlags["Noclip"] = noclipToggle
+
+local ncKey = PlayerSection:AddKeyPicker("NoclipKey", {
+    Text = "快捷键",
+    Default = "",
+    NoUI = false,
+})
+MyFlags["NoclipKey"] = ncKey
+
+-- 第三人称
+local thirdPersonToggle = PlayerSection:AddToggle("ThirdPerson", {
+    Text = "第三人称",
+    Default = false,
+    Callback = function(v)
+        tp3.Active = v
+        if v then
+            tp3.SavedMax = lp.CameraMaxZoomDistance
+            tp3.SavedMin = lp.CameraMinZoomDistance
+            enforceThirdPerson()
+        else
+            if tp3.Conn then tp3.Conn:Disconnect() tp3.Conn = nil end
+            if tp3.CharConn then tp3.CharConn:Disconnect() tp3.CharConn = nil end
+            pcall(function()
+                lp.CameraMode = Enum.CameraMode.LockFirstPerson
+                if tp3.SavedMax then lp.CameraMaxZoomDistance = tp3.SavedMax end
+                if tp3.SavedMin then lp.CameraMinZoomDistance = tp3.SavedMin end
+            end)
+        end
+        updateCameraLock()
+    end
+})
+MyFlags["ThirdPerson"] = thirdPersonToggle
+
+local camLockToggle = PlayerSection:AddToggle("CameraLock", {
+    Text = "镜头锁定",
+    Default = false,
+    Callback = function(v)
+        tp3.CamLock = v
+        updateCameraLock()
+    end
+})
+MyFlags["CameraLock"] = camLockToggle
+
+local tp3Key = PlayerSection:AddKeyPicker("ThirdPersonKey", {
+    Text = "快捷键",
+    Default = "",
+    NoUI = false,
+})
+MyFlags["ThirdPersonKey"] = tp3Key
+
+-- ---------- 武器（tzq）标签页 ----------
+local WeaponTab = Tabs.tzq
+local AmmoSection = WeaponTab:AddLeftGroupbox("枪械")
+
+-- 无限弹药
+local ammoToggle = AmmoSection:AddToggle("InfAmmo", {
+    Text = "无限弹药",
+    Default = false,
+    Callback = function(v)
+        infAmmoActive = v
+        if v then
+            setupAmmoHooks()
+            task.spawn(function()
+                while infAmmoActive do
+                    pcall(function()
+                        local char = lp.Character
+                        local items = char and char:FindFirstChild("Items")
+                        if items then
+                            for gunName, maxAmmo in pairs(gunMax) do
+                                local gun = items:FindFirstChild(gunName)
+                                if gun then
+                                    gun:SetAttribute("Ammo", maxAmmo)
+                                    gun:SetAttribute("Reserve", 999)
+                                end
+                                if origSyncFunc then
+                                    pcall(origSyncFunc, "Sync", gunName, {maxAmmo, 999})
+                                end
+                            end
+                        end
+                    end)
+                    task.wait(0.1)
+                end
+            end)
+        else
+            for _, c in ipairs(ammoConns) do pcall(function() c:Disconnect() end) end
+            ammoConns = {}
+        end
+    end
+})
+MyFlags["InfAmmo"] = ammoToggle
+
+local ammoKey = AmmoSection:AddKeyPicker("AmmoKey", {
+    Text = "快捷键",
+    Default = "",
+    NoUI = false,
+})
+MyFlags["AmmoKey"] = ammoKey
+
+-- 子弹追踪
+local bulletToggle = AmmoSection:AddToggle("BulletTrack", {
+    Text = "子弹追踪",
+    Default = false,
+    Callback = function(v)
+        bullet.TrackActive = v
+        if v then
+            if not bullet.Simulate then
+                local ok = setupBulletTrack()
+                if not ok then
+                    bullet.TrackActive = false
+                    return
+                end
+            end
+        else
+            if bullet.Simulate then
+                local PH = require(game:GetService("ReplicatedStorage").GameStuff.Modules.ProjectileHandler)
+                PH.SimulateProjectile = bullet.Simulate
+                bullet.Simulate = nil
+            end
+        end
+    end
+})
+MyFlags["BulletTrack"] = bulletToggle
+
+local bulletKey = AmmoSection:AddKeyPicker("BulletTrackKey", {
+    Text = "快捷键",
+    Default = "",
+    NoUI = false,
+})
+MyFlags["BulletTrackKey"] = bulletKey
+
+AmmoSection:AddLabel("子弹追踪选项")
+
+local trailToggle = AmmoSection:AddToggle("BulletTrail", {
+    Text = "轨迹显示",
+    Default = false,
+    Callback = function(v)
+        bullet.TrailActive = v
+    end
+})
+MyFlags["BulletTrail"] = trailToggle
+
+AmmoSection:AddColorPicker("BulletTrailColor", {
+    Text = "轨迹颜色",
+    Default = Color3.fromRGB(0, 120, 255),
+    Callback = function(v)
+        bullet.TrailColor = v
+    end
+})
+
+AmmoSection:AddSlider("BulletTrailLinger", {
+    Text = "滞留时间",
+    Default = 0.5,
+    Min = 0.1,
+    Max = 3,
+    Rounding = 2,
+    Callback = function(v)
+        bullet.TrailLinger = v
+    end
+})
+
+-- 无后坐力
+local noRecoilToggle = AmmoSection:AddToggle("NoRecoil", {
+    Text = "无后坐力",
+    Default = false,
+    Callback = function(v)
+        noRecoilActive = v
+        if v then hookRecoil() else restoreRecoil() end
+    end
+})
+MyFlags["NoRecoil"] = noRecoilToggle
+
+local nrKey = AmmoSection:AddKeyPicker("NoRecoilKey", {
+    Text = "快捷键",
+    Default = "",
+    NoUI = false,
+})
+MyFlags["NoRecoilKey"] = nrKey
+
+-- ---------- 功能（Features）标签页 ----------
+local FeaturesTab = Tabs.Features
+local FeatureGroup = FeaturesTab:AddLeftGroupbox("实用功能")
+
+-- 自动收集废料
+FeatureGroup:AddLabel("自动收集废料")
+
+local autoCollectToggle = FeatureGroup:AddToggle("AutoCollect", {
+    Text = "开启",
+    Default = false,
+    Callback = function(v)
+        if pseudoActive and v then
+            pcall(function() MyFlags["AutoCollect"]:SetValue(false) end)
+            Notify("xmark", "伪无敌期间无法开启自动收集废料", 3)
+            return
+        end
+        AutoCollectSettings.Enabled = v
+        if v then
+            task.spawn(function()
+                while AutoCollectSettings.Enabled do
+                    if not ScrapCountdownActive then
+                        local char = lp.Character
+                        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                        if hrp then
+                            for _, scrap in ipairs(ScrapFolder:GetChildren()) do
+                                if not AutoCollectSettings.Enabled then break end
+                                if scrap:IsA("Model") and scrap:GetAttribute("Scrap") ~= nil then
+                                    local vals = scrap:FindFirstChild("Values")
+                                    if vals and vals:GetAttribute("Available") == true then
+                                        local dist = (hrp.Position - scrap:GetPivot().Position).Magnitude
+                                        if dist <= AutoCollectSettings.Range then
+                                            local prompt = scrap:FindFirstChildWhichIsA("ProximityPrompt", true)
+                                            if prompt then
+                                                if AutoCollectSettings.Teleport then
+                                                    local savedCF = hrp.CFrame
+                                                    char:PivotTo(scrap:GetPivot() * CFrame.new(0, 3, 0))
+                                                    task.wait(0.2)
+                                                    fireproximityprompt(prompt)
+                                                    task.wait(0.2)
+                                                    char:PivotTo(savedCF)
+                                                else
+                                                    fireproximityprompt(prompt)
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    task.wait(0.2)
+                end
+            end)
+        end
+    end
+})
+MyFlags["AutoCollect"] = autoCollectToggle
+
+FeatureGroup:AddSlider("CollectRange", {
+    Text = "范围",
+    Default = 50,
+    Min = 10,
+    Max = 200,
+    Rounding = 0,
+    Callback = function(v)
+        AutoCollectSettings.Range = v
+    end
+})
+
+local collectTeleport = FeatureGroup:AddToggle("CollectTeleport", {
+    Text = "传送收集",
+    Default = false,
+    Callback = function(v)
+        AutoCollectSettings.Teleport = v
+    end
+})
+MyFlags["CollectTeleport"] = collectTeleport
+
+-- 面向chain
+FeatureGroup:AddDivider()
+FeatureGroup:AddLabel("面向chain")
+
+local faceToggle = FeatureGroup:AddToggle("FaceChain", {
+    Text = "开启",
+    Default = false,
+    Callback = function(v)
+        faceChainActive = v
+        if v then
+            task.spawn(function()
+                while faceChainActive do
+                    pcall(function()
+                        local char = lp.Character
+                        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                        if hrp then
+                            local nearest, nearDist = nil, math.huge
+                            for _, chain in ipairs(aiFolder:GetChildren()) do
+                                if chain:IsA("Model") then
+                                    local cHRP = chain:FindFirstChild("HumanoidRootPart")
+                                    local cHum = chain:FindFirstChild("Humanoid")
+                                    if cHRP and cHum and cHum.Health > 0 then
+                                        local dist = (hrp.Position - cHRP.Position).Magnitude
+                                        if dist < nearDist then nearDist = dist; nearest = cHRP end
+                                    end
+                                end
+                            end
+                            if nearest then
+                                Cam.CFrame = CFrame.lookAt(Cam.CFrame.Position, nearest.Position)
+                            end
+                        end
+                    end)
+                    task.wait(0.03)
+                end
+            end)
+        end
+    end
+})
+MyFlags["FaceChain"] = faceToggle
+
+local faceKey = FeatureGroup:AddKeyPicker("FaceChainKey", {
+    Text = "快捷键",
+    Default = "",
+    NoUI = false,
+})
+MyFlags["FaceChainKey"] = faceKey
+
+-- chain技能预警
+FeatureGroup:AddDivider()
+FeatureGroup:AddLabel("chain技能预警")
+
+local chainAlertToggle = FeatureGroup:AddToggle("ChainAlert", {
+    Text = "开启",
+    Default = false,
+    Callback = function(v)
+        cAlert.Active = v
+        if v then
+            setupChainAlert()
+            createChainRings()
+        else
+            for _, conn in ipairs(chainAlertConns) do conn:Disconnect() end
+            chainAlertConns = {}
+            clearChainRings()
+        end
+    end
+})
+MyFlags["ChainAlert"] = chainAlertToggle
+
+local alertSubs = {
+    {flag="ChainAlertNotify", text="通知", default=true},
+    {flag="ChainAlertDodge", text="自动躲避", default=false},
+    {flag="ChainAlertShowRing", text="显示圈环", default=true},
+    {flag="ChainAlertRingRot", text="圈环旋转", default=true},
+}
+for _, opt in ipairs(alertSubs) do
+    local tog = FeatureGroup:AddToggle(opt.flag, {
+        Text = opt.text,
+        Default = opt.default,
+        Callback = function(v)
+            if opt.flag == "ChainAlertDodge" and pseudoActive and v then
+                pcall(function() MyFlags["ChainAlertDodge"]:SetValue(false) end)
+                Notify("xmark", "伪无敌期间无法开启自动躲避", 3)
+                return
+            end
+            cAlert[opt.flag:gsub("ChainAlert","")] = v
+        end
+    })
+    MyFlags[opt.flag] = tog
+end
+
+FeatureGroup:AddColorPicker("ChainAlertRingColor", {
+    Text = "圈环颜色",
+    Default = Color3.fromRGB(255, 50, 50),
+    Callback = function(v)
+        cAlert.RingColor = v
+    end
+})
+
+FeatureGroup:AddSlider("ChainAlertRingExtra", {
+    Text = "圈环扩大",
+    Default = 0,
+    Min = 0,
+    Max = 50,
+    Rounding = 0,
+    Callback = function(v)
+        RING_EXTRA = v
+    end
+})
+
+-- 自动QTE
+FeatureGroup:AddDivider()
+FeatureGroup:AddLabel("自动QTE")
+
+local autoQTEToggle = FeatureGroup:AddToggle("AutoQTE", {
+    Text = "开启",
+    Default = false,
+    Callback = function(v)
+        autoQTEActive = v
+        for _, conn in ipairs(qteConns) do conn:Disconnect() end
+        qteConns = {}
+        if v then
+            for _, name in ipairs(QTEFrames) do
+                setupQTE(MechanicsFrame:FindFirstChild(name))
+            end
+        end
+    end
+})
+MyFlags["AutoQTE"] = autoQTEToggle
+
+-- 无限体力
+FeatureGroup:AddDivider()
+
+local staminaToggle = FeatureGroup:AddToggle("InfStamina", {
+    Text = "无限体力",
+    Default = false,
+    Callback = function(v)
+        staminaActive = v
+        if v then
+            task.spawn(function()
+                while staminaActive do
+                    pcall(function()
+                        if lp.Character and lp.Character:FindFirstChild("Stats") and lp.Character.Stats:FindFirstChild("Stamina") then
+                            lp.Character.Stats.Stamina.Value = 100
+                        end
+                    end)
+                    task.wait(0.5)
+                end
+            end)
+        end
+    end
+})
+MyFlags["InfStamina"] = staminaToggle
+
+-- 无限战斗体力
+local combatStaminaToggle = FeatureGroup:AddToggle("InfCombatStamina", {
+    Text = "无限战斗体力",
+    Default = false,
+    Callback = function(v)
+        combatStaminaActive = v
+        if v then
+            task.spawn(function()
+                while combatStaminaActive do
+                    pcall(function()
+                        if lp.Character and lp.Character:FindFirstChild("Stats") and lp.Character.Stats:FindFirstChild("CombatStamina") then
+                            lp.Character.Stats.CombatStamina.Value = 100
+                        end
+                    end)
+                    task.wait(0.5)
+                end
+            end)
+        end
+    end
+})
+MyFlags["InfCombatStamina"] = combatStaminaToggle
+
+-- 自动赢进度条对决
+local clashToggle = FeatureGroup:AddToggle("AutoWinClash", {
+    Text = "自动赢进度条对决",
+    Default = false,
+    Callback = function(v)
+        clashActive = v
+        if v then
+            task.spawn(function()
+                while clashActive do
+                    pcall(function()
+                        if lp.Character and lp.Character:FindFirstChild("Stats") and lp.Character.Stats:FindFirstChild("ClashStrength") then
+                            lp.Character.Stats.ClashStrength.Value = 100
+                        end
+                    end)
+                    task.wait(0.005)
+                end
+            end)
+        end
+    end
+})
+MyFlags["AutoWinClash"] = clashToggle
+
+-- 无限电锯燃料
+local gasToggle = FeatureGroup:AddToggle("InfGas", {
+    Text = "无限电锯燃料",
+    Default = false,
+    Callback = function(v)
+        gasActive = v
+        if v then
+            task.spawn(function()
+                while gasActive do
+                    pcall(function()
+                        local c = lp.Character
+                        if c and c:FindFirstChild("Items") and c.Items:FindFirstChild("XSaw") then
+                            c.Items.XSaw:SetAttribute("Gas", 100)
+                        end
+                    end)
+                    task.wait(0.01)
+                end
+            end)
+        end
+    end
+})
+MyFlags["InfGas"] = gasToggle
+
+-- 自动发电站
+FeatureGroup:AddDivider()
+
+local autoPowerToggle = FeatureGroup:AddToggle("AutoPower", {
+    Text = "自动发电站",
+    Default = false,
+    Callback = function(v)
+        if pseudoActive and v then
+            pcall(function() MyFlags["AutoPower"]:SetValue(false) end)
+            Notify("xmark", "伪无敌期间无法开启自动发电站", 3)
+            return
+        end
+        autoPowerActive = v
+        if v then
+            task.spawn(function()
+                while autoPowerActive do
+                    pcall(function()
+                        local power = valuesFolder:GetAttribute("Power")
+                        if type(power) == "number" and power <= 0 then
+                            local char = lp.Character
+                            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                            local station = GameSections:FindFirstChild("POWERSTATION")
+                            if hrp and station then
+                                local savedCF = hrp.CFrame
+                                hrp.CFrame = POWERSTATION_CF
+                                task.wait(0.2)
+                                local startTime = tick()
+                                while autoPowerActive and tick() - startTime < 60 do
+                                    local curPower = valuesFolder:GetAttribute("Power")
+                                    if type(curPower) == "number" and curPower > 0 then break end
+                                    local c = lp.Character
+                                    local h = c and c:FindFirstChild("HumanoidRootPart")
+                                    if h then h.CFrame = POWERSTATION_CF end
+                                    pcall(function()
+                                        local alertUI = GameSections.POWERSTATION:FindFirstChild("AlertUI")
+                                        if alertUI then
+                                            local gui = alertUI:FindFirstChild("GUI")
+                                            if gui and not gui.Enabled then
+                                                fireInteract(station)
+                                            end
+                                        end
+                                    end)
+                                    task.wait(0.03)
+                                end
+                                if lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") then
+                                    lp.Character.HumanoidRootPart.CFrame = savedCF
+                                end
+                            end
+                        end
+                    end)
+                    task.wait(0.5)
+                end
+            end)
+        end
+    end
+})
+MyFlags["AutoPower"] = autoPowerToggle
+
+-- 伪无敌
+FeatureGroup:AddDivider()
+
+local pseudoToggle = FeatureGroup:AddToggle("PseudoInvincible", {
+    Text = "伪无敌",
+    Default = false,
+    Callback = function(v)
+        if v ~= pseudoActive then
+            togglePseudoInvincible()
+        end
+    end
+})
+MyFlags["PseudoInvincible"] = pseudoToggle
+
+local pseudoKey = FeatureGroup:AddKeyPicker("PseudoKey", {
+    Text = "快捷键",
+    Default = "",
+    NoUI = false,
+})
+MyFlags["PseudoKey"] = pseudoKey
+
+-- ---------- 世界（World）标签页 ----------
+local WorldTab = Tabs.World
+
+-- 环境（左侧）
+local WorldGroup = WorldTab:AddLeftGroupbox("环境")
+
+-- 去雾
+local noFogToggle = WorldGroup:AddToggle("NoFog", {
+    Text = "去雾",
+    Default = false,
+    Callback = function(v)
+        for _, conn in ipairs(nofogConns) do conn:Disconnect() end
+        nofogConns = {}
+        if v then
+            nofogSaved.FogEnd = L.FogEnd
+            nofogSaved.Atmospheres = {}
+            L.FogEnd = 100000
+            table.insert(nofogConns, L:GetPropertyChangedSignal("FogEnd"):Connect(function()
+                L.FogEnd = 100000
+            end))
+            for _, atm in ipairs(L:GetDescendants()) do
+                if atm:IsA("Atmosphere") then
+                    nofogSaved.Atmospheres[atm] = atm.Density
+                    atm.Density = 0
+                    table.insert(nofogConns, atm:GetPropertyChangedSignal("Density"):Connect(function()
+                        atm.Density = 0
+                    end))
+                end
+            end
+            table.insert(nofogConns, L.DescendantAdded:Connect(function(v)
+                if v:IsA("Atmosphere") then
+                    nofogSaved.Atmospheres[v] = v.Density
+                    v.Density = 0
+                    table.insert(nofogConns, v:GetPropertyChangedSignal("Density"):Connect(function()
+                        v.Density = 0
+                    end))
+                end
+            end))
+        else
+            if nofogSaved.FogEnd then L.FogEnd = nofogSaved.FogEnd end
+            for atm, density in pairs(nofogSaved.Atmospheres or {}) do
+                pcall(function() atm.Density = density end)
+            end
+            nofogSaved = {}
+        end
+    end
+})
+MyFlags["NoFog"] = noFogToggle
+
+-- 全亮
+local fullbrightToggle = WorldGroup:AddToggle("Fullbright", {
+    Text = "全亮",
+    Default = false,
+    Callback = function(v)
+        if fullbrightConn then fullbrightConn:Disconnect() fullbrightConn = nil end
+        if v then
+            fullbrightSaved = {
+                Brightness = L.Brightness,
+                ClockTime = L.ClockTime,
+                FogEnd = L.FogEnd,
+                GlobalShadows = L.GlobalShadows,
+                OutdoorAmbient = L.OutdoorAmbient,
+            }
+            local function fb()
+                L.Brightness = 2
+                L.ClockTime = 14
+                L.FogEnd = 100000
+                L.GlobalShadows = false
+                L.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
+            end
+            fb()
+            fullbrightConn = RS.RenderStepped:Connect(fb)
+        else
+            if fullbrightSaved then
+                L.Brightness = fullbrightSaved.Brightness
+                L.ClockTime = fullbrightSaved.ClockTime
+                L.FogEnd = fullbrightSaved.FogEnd
+                L.GlobalShadows = fullbrightSaved.GlobalShadows
+                L.OutdoorAmbient = fullbrightSaved.OutdoorAmbient
+                fullbrightSaved = nil
+            end
+        end
+    end
+})
+MyFlags["Fullbright"] = fullbrightToggle
+
+-- 远程界面（右侧）
+local RemoteGroup = WorldTab:AddRightGroupbox("远程界面")
+
+-- 商店界面
+local shopToggle = RemoteGroup:AddToggle("ShopGui", {
+    Text = "商店界面",
+    Default = false,
+    Callback = function(v)
+        if v and not isDaytime() then
+            if Logger then Logger.new("xmark", "商店只能在白天打开", 2) end
+            pcall(function() errorSound:Play() end)
+            return
+        end
+        SetRemoteGui("Shop", v)
+    end
+})
+MyFlags["ShopGui"] = shopToggle
+
+local shopKey = RemoteGroup:AddKeyPicker("ShopGuiKey", {
+    Text = "快捷键",
+    Default = "",
+    NoUI = false,
+})
+MyFlags["ShopGuiKey"] = shopKey
+
+-- 分解器界面
+local deconToggle = RemoteGroup:AddToggle("DeconGui", {
+    Text = "分解器界面",
+    Default = false,
+    Callback = function(v)
+        SetRemoteGui("Deconstructor", v)
+    end
+})
+MyFlags["DeconGui"] = deconToggle
+
+local deconKey = RemoteGroup:AddKeyPicker("DeconGuiKey", {
+    Text = "快捷键",
+    Default = "",
+    NoUI = false,
+})
+MyFlags["DeconGuiKey"] = deconKey
+
+-- 工作台界面
+local wbToggle = RemoteGroup:AddToggle("WorkbenchGui", {
+    Text = "工作台界面",
+    Default = false,
+    Callback = function(v)
+        SetRemoteGui("Workbench", v)
+    end
+})
+MyFlags["WorkbenchGui"] = wbToggle
+
+local wbKey = RemoteGroup:AddKeyPicker("WorkbenchGuiKey", {
+    Text = "快捷键",
+    Default = "",
+    NoUI = false,
+})
+MyFlags["WorkbenchGuiKey"] = wbKey
+
+-- ---------- UI 调试标签页 ----------
+local MenuGroup = Tabs["UI Settings"]:AddLeftGroupbox("Debug")
+
+MenuGroup:AddToggle("KeybindMenuOpen", {
+    Text = "shortcut menu",
+    Default = Library.KeybindFrame.Visible,
+    Callback = function(v)
+        Library.KeybindFrame.Visible = v
+    end
+})
+
+MenuGroup:AddToggle("ShowCustomCursor", {
+    Text = "custom cursors",
+    Default = true,
+    Callback = function(v)
+        Library.ShowCustomCursor = v
+    end
+})
+
+MenuGroup:AddDropdown("NotificationSide", {
+    Values = { "Left", "Right" },
+    Default = "Right",
+    Text = "informer location",
+    Callback = function(v)
+        Library:SetNotifySide(v)
+    end
+})
+
+MenuGroup:AddDropdown("DPIDropdown", {
+    Values = { "25%", "50%", "75%", "100%", "125%", "150%", "175%", "200%" },
+    Default = "100%",
+    Text = "UI Size",
+    Callback = function(v)
+        v = v:gsub("%%", "")
+        local DPI = tonumber(v)
+        Library:SetDPIScale(DPI)
+    end
+})
+
+MenuGroup:AddDivider()
+
+MenuGroup:AddLabel("Menu bind"):AddKeyPicker("MenuKeybind", {
+    Default = "RightShift",
+    NoUI = true,
+    Text = "Menu keybind"
+})
+
+MenuGroup:AddButton("Destroy UI", function()
+    Library:Unload()
+end)
+
+-- ===================== 主题与保存管理 =====================
+ThemeManager:SetLibrary(Library)
+SaveManager:SetLibrary(Library)
+SaveManager:IgnoreThemeSettings()
+SaveManager:SetIgnoreIndexes({ "MenuKeybind" })
+ThemeManager:SetFolder("NeverLose")
+SaveManager:SetFolder("NeverLose/CHAIN")
+SaveManager:SetSubFolder("CHAIN")
+SaveManager:BuildConfigSection(Tabs["UI Settings"])
+ThemeManager:ApplyToTab(Tabs["UI Settings"])
+SaveManager:LoadAutoloadConfig()
+
+-- ===================== 按键绑定 =====================
+UIS.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    local key = input.KeyCode.Name
+
+    local function getKey(flag)
+        local picker = MyFlags[flag]
+        return picker and picker:GetValue()
+    end
+
+    local shopKey = getKey("ShopGuiKey")
+    local deconKey = getKey("DeconGuiKey")
+    local wbKey = getKey("WorkbenchGuiKey")
+    local fcKey = getKey("FaceChainKey")
+    local tpKey = getKey("TPWalkKey")
+    local tp3Key = getKey("ThirdPersonKey")
+    local ncKey = getKey("NoclipKey")
+    local nrKey = getKey("NoRecoilKey")
+    local psKey = getKey("PseudoKey")
+    local ammoKey = getKey("AmmoKey")
+    local bulletKey = getKey("BulletTrackKey")
+
+    if ammoKey and key == ammoKey then
+        local toggle = MyFlags["InfAmmo"]
+        if toggle then
+            local v = not toggle:GetValue()
+            toggle:SetValue(v)
+            Notify(v and "check" or "xmark", "无限弹药 " .. (v and "开启" or "关闭"), 2)
+        end
+    end
+
+    if bulletKey and key == bulletKey then
+        local toggle = MyFlags["BulletTrack"]
+        if toggle then
+            local v = not toggle:GetValue()
+            toggle:SetValue(v)
+            Notify(v and "check" or "xmark", "子弹追踪 " .. (v and "开启" or "关闭"), 2)
+        end
+    end
+
+    if nrKey and key == nrKey then
+        local toggle = MyFlags["NoRecoil"]
+        if toggle then
+            local v = not toggle:GetValue()
+            toggle:SetValue(v)
+            Notify(v and "check" or "xmark", "无后坐力 " .. (v and "开启" or "关闭"), 2)
+        end
+    end
+
+    if shopKey and key == shopKey then
+        local toggle = MyFlags["ShopGui"]
+        if toggle then
+            local v = not toggle:GetValue()
+            if v and not isDaytime() then
+                if Logger then Logger.new("xmark", "商店只能在白天打开", 2) end
+                pcall(function() errorSound:Play() end)
+                return
+            end
+            toggle:SetValue(v)
+            Notify(v and "check" or "xmark", "商店界面 " .. (v and "开启" or "关闭"), 2)
+        end
+    end
+
+    if deconKey and key == deconKey then
+        local toggle = MyFlags["DeconGui"]
+        if toggle then
+            local v = not toggle:GetValue()
+            toggle:SetValue(v)
+            Notify(v and "check" or "xmark", "分解界面 " .. (v and "开启" or "关闭"), 2)
+        end
+    end
+
+    if wbKey and key == wbKey then
+        local toggle = MyFlags["WorkbenchGui"]
+        if toggle then
+            local v = not toggle:GetValue()
+            toggle:SetValue(v)
+            Notify(v and "check" or "xmark", "工作台界面 " .. (v and "开启" or "关闭"), 2)
+        end
+    end
+
+    if fcKey and key == fcKey then
+        local toggle = MyFlags["FaceChain"]
+        if toggle then
+            local v = not toggle:GetValue()
+            toggle:SetValue(v)
+            Notify(v and "check" or "xmark", "面向chain " .. (v and "开启" or "关闭"), 2)
+        end
+    end
+
+    if tpKey and key == tpKey then
+        local toggle = MyFlags["TPWalk"]
+        if toggle then
+            local v = not toggle:GetValue()
+            toggle:SetValue(v)
+            Notify(v and "check" or "xmark", "速度 " .. (v and "开启" or "关闭"), 2)
+        end
+    end
+
+    if tp3Key and key == tp3Key then
+        local toggle = MyFlags["ThirdPerson"]
+        if toggle then
+            local v = not toggle:GetValue()
+            toggle:SetValue(v)
+            Notify(v and "check" or "xmark", "第三人称 " .. (v and "开启" or "关闭"), 2)
+        end
+    end
+
+    if ncKey and key == ncKey then
+        local toggle = MyFlags["Noclip"]
+        if toggle then
+            local v = not toggle:GetValue()
+            toggle:SetValue(v)
+            Notify(v and "check" or "xmark", "穿墙 " .. (v and "开启" or "关闭"), 2)
+        end
+    end
+
+    if psKey and key == psKey then
+        local toggle = MyFlags["PseudoInvincible"]
+        if toggle then
+            local v = not toggle:GetValue()
+            toggle:SetValue(v)
+        end
+    end
+end)
+
+print("脚本已加载完成！所有功能已完整映射到 UI！")
